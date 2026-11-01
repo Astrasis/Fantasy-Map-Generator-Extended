@@ -65,7 +65,7 @@ export function fitStateLabel(state: State, group: string): { pathPoints: Point[
     selected = fitLines([state.name]);
   } else {
     const oneLine = fitLines([fullName]);
-    const splitLines = splitName(fullName);
+    const splitLines = splitName(fullName, state.name);
     const twoLine = splitLines.length === 2 ? fitLines(splitLines) : oneLine;
     const fullLabel = oneLine.fitFontSize >= twoLine.fitFontSize * ONE_LINE_GAIN ? oneLine : twoLine;
 
@@ -80,7 +80,14 @@ export function fitStateLabel(state: State, group: string): { pathPoints: Point[
   return { pathPoints: selected.pathPoints, text: selected.text, fontSize: selected.fontSize };
 }
 
-function splitName(name: string): string[] {
+function splitName(name: string, shortName: string): string[] {
+  if (
+    /\p{Script=Han}/u.test(name) &&
+    name.startsWith(shortName) &&
+    shortName.length >= 2 &&
+    name.length - shortName.length >= 2
+  )
+    return [shortName, name.slice(shortName.length)];
   const words = name.trim().split(/\s+/);
   if (words.length < 2) return [name];
 
@@ -105,7 +112,13 @@ function applyTextTransform(style: string | null): (text: string) => string {
 export function estimateTextWidth(text: string): number {
   let width = 0;
   for (const character of text) {
-    if (character === " ") width += 0.32;
+    if (
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff01-\uff60]/u.test(
+        character
+      )
+    )
+      width += 1;
+    else if (character === " ") width += 0.32;
     else if ("ilIjtfr.,'|".includes(character)) width += 0.35;
     else if ("MWQO@%".includes(character)) width += 0.85;
     else if (character !== character.toLowerCase() && character === character.toUpperCase()) width += 0.68;

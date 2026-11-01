@@ -55,6 +55,7 @@ export const Controllers = createRegistry(
     MeasurersEditor: () => import("@/controllers/annotations/measurers-editor").then(m => m.MeasurersEditor),
     MilitaryOverview: () => import("@/controllers/political/military/military-overview").then(m => m.MilitaryOverview),
     Minimap: () => import("@/controllers/minimap").then(m => m.Minimap),
+    TextResourcesEditor: () => import("@/controllers/society/text-resources-editor").then(m => m.TextResourcesEditor),
     NamesbaseEditor: () => import("@/controllers/society/namesbase-editor").then(m => m.NamesbaseEditor),
     NotesEditor: () => import("@/controllers/story/notes-editor").then(m => m.NotesEditor),
     Omnibar: () => import("@/controllers/omnibar").then(m => m.Omnibar),

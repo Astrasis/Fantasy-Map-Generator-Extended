@@ -1,3 +1,4 @@
+import { defaultTextSettings } from "@/model/text-resources/schema";
 // Update an old map file to the current version
 
 import { min, select } from "d3";
@@ -28,7 +29,7 @@ import { States } from "@/model/political/states-generator";
 import { Zones } from "@/model/political/zones-generator";
 import { Cultures } from "@/model/society/cultures-generator";
 import { Religions } from "@/model/society/religions-generator";
-import { getDefaultMarkerName, type Marker, Markers } from "@/model/story/markers-generator";
+import { type Marker, Markers } from "@/model/story/markers-generator";
 import { Notes } from "@/model/story/notes";
 import { Styles } from "@/model/styles/styles";
 import { Hatches } from "@/renderers/hatches";
@@ -57,7 +58,7 @@ import { log } from "@/utils/logger";
 import { minmax, rn } from "@/utils/number-utils";
 import { parsePathPoints } from "@/utils/path-utils";
 import { rw } from "@/utils/probability-utils";
-import { parseTransform, safeParseJSON } from "@/utils/string-utils";
+import { capitalize, parseTransform, safeParseJSON } from "@/utils/string-utils";
 import { Csv } from "./csv";
 
 type LegacyBurgGroup = Omit<MapData["burgs"]["groups"][number], "biomes" | "states" | "cultures" | "religions"> & {
@@ -1798,7 +1799,8 @@ async function migrateLegacyMap(mapVersion: string, data: string[], svg: LegacyS
       if (!Notes.append(ref, note.legend && `${heading}${note.legend}`) && ref.type !== "regiment") orphan(note);
     }
 
-    for (const marker of pack.markers || []) marker.name ||= getDefaultMarkerName(marker.type);
+    for (const marker of pack.markers || [])
+      marker.name ||= marker.type ? capitalize(marker.type.replaceAll("-", " ")) : "Marker";
 
     data[4] = ""; // the slot is positional, so it stays, empty
 
@@ -2164,6 +2166,13 @@ function parseLegacySvg(markup: string): ShadowRoot {
 }
 
 export function migrateLegacySettings(mapVersion: string, data: string[]): void {
+  if (data[1]?.trimStart().startsWith("{")) {
+    const settings = safeParseJSON(data[1]);
+    if (settings && !settings.textResources) {
+      settings.textResources = defaultTextSettings();
+      data[1] = JSON.stringify(settings);
+    }
+  }
   if (compareVersions(mapVersion, "1.154.0").isOlder && data[1]?.trimStart().startsWith("{")) {
     const settings = safeParseJSON(data[1]);
     if (settings) {
@@ -2188,6 +2197,7 @@ export function migrateLegacySettings(mapVersion: string, data: string[]): void 
   // v1.152.0 replaced the legacy pipe-delimited settings string with the map's settings object
   const migrated = {
     seed: "",
+    textResources: defaultTextSettings(),
     graph: { width: 1280, height: 800, points: 10000, sampling: "square", jitter: 0.9 },
     geography: {
       mapSize: 100,

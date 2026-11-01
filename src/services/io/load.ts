@@ -13,6 +13,8 @@ import { HeightmapGenerator } from "@/model/physical/heightmap-generator";
 import { Names } from "@/model/society/names-generator";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
 import { Styles } from "@/model/styles/styles";
+import { MapText } from "@/model/text-resources/resources";
+import type { NameEntity } from "@/model/text-resources/schema";
 import { applyVignetteOptions } from "@/renderers/draw-vignette";
 import { zonesFilter } from "@/renderers/draw-zones";
 import { Hatches } from "@/renderers/hatches";
@@ -385,6 +387,32 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
     Names.clearChains();
 
     await resolveVersionConflicts(mapVersion!, data);
+
+    MapText.resetNames();
+    const namedGroups: [NameEntity, { name?: string; removed?: boolean }[]][] = [
+      ["burg", pack.burgs],
+      ["state", pack.states],
+      ["province", pack.provinces],
+      ["culture", pack.cultures],
+      ["religion", pack.religions],
+      ["river", pack.rivers],
+      ["route", pack.routes],
+      ["marker", pack.markers]
+    ];
+    for (const [entity, items] of namedGroups)
+      MapText.reserveNames(
+        entity,
+        items.filter(item => item && !item.removed).map(item => item.name)
+      );
+    for (const entity of ["lake", "ocean", "sea", "gulf", "island", "continent", "mountain", "forest"] as const)
+      MapText.reserveNames(
+        entity,
+        pack.features.filter(Boolean).map(feature => feature.name)
+      );
+    MapText.reserveNames(
+      "deity",
+      pack.religions.map(religion => religion.deity ?? undefined)
+    );
 
     // hidden layers save no paths, so colored hatchings are restored from data
     const { biomes, cultures, states, religions, provinces, zones, markets } = pack;

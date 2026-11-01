@@ -2,6 +2,7 @@ import { max, mean } from "d3";
 import { Routes } from "@/model/economy/routes-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
 import { getAdjective } from "@/utils/language-utils";
@@ -137,6 +138,10 @@ class ZonesModule {
     }
   }
 
+  private describe(name: string, event: string): string {
+    return MapText.format("zone.event", { name, event: MapText.ref("zone", event) }, `${name} ${event}`);
+  }
+
   private addInvasion(usedCells: Uint8Array) {
     const { cells, states } = pack;
 
@@ -189,7 +194,7 @@ class ZonesModule {
       Raid: 1,
       Skirmishes: 1
     });
-    const name = `${getAdjective(states[attacker].name)} ${subtype}`;
+    const name = this.describe(getAdjective(states[attacker].name), subtype);
 
     pack.zones.push({
       i: pack.zones.length,
@@ -246,7 +251,7 @@ class ZonesModule {
       Conspiracy: 1
     });
 
-    const name = `${getAdjective(states[neibStateId].name)} ${rebels}`;
+    const name = this.describe(getAdjective(states[neibStateId].name), rebels);
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -292,7 +297,7 @@ class ZonesModule {
       });
     }
 
-    const name = `${getAdjective(religion.name.split(" ")[0])} Proselytism`;
+    const name = this.describe(getAdjective(religion.name.split(" ")[0]), "Proselytism");
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -315,7 +320,7 @@ class ZonesModule {
       usedCells[i] = 1;
     }
 
-    const name = `${getAdjective(heresy.name.split(" ")[0])} Crusade`;
+    const name = this.describe(getAdjective(heresy.name.split(" ")[0]), "Crusade");
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -377,7 +382,7 @@ class ZonesModule {
       Malaria: 1,
       Dropsy: 1
     });
-    const name = `${prefix} ${disease}`;
+    const name = this.describe(MapText.label("zone_attribute", prefix), disease);
 
     pack.zones.push({
       i: pack.zones.length,
@@ -502,7 +507,7 @@ class ZonesModule {
       Storms: 1,
       Blight: 1
     });
-    const name = `${getAdjective(burg.name!)} ${type}`;
+    const name = this.describe(getAdjective(burg.name!), type);
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -520,7 +525,8 @@ class ZonesModule {
     usedCells[volcanoe.cell] = 1;
 
     if (volcanoe.note) volcanoe.note = volcanoe.note.replace("Active volcano", "Erupting volcano");
-    const name = volcanoe.name ? `${volcanoe.name.replace(" Volcano", "")} Eruption` : "Volcano Eruption";
+    const name = this.describe(volcanoe.name?.replace(" Volcano", "") || MapText.term("marker.volcanoes"), "Eruption");
+    if (MapText.chinese) MapText.bind(volcanoe, "note", "zone.eruption_note", { name: volcanoe.name || name });
 
     const cellsArray: number[] = [];
     const queue = [volcanoe.cell];
@@ -572,7 +578,12 @@ class ZonesModule {
       });
     }
 
-    const name = `${getAdjective(Names.getCultureShort(cells.culture[startCell]))} Avalanche`;
+    const name = this.describe(
+      Names.generate({ entity: "mountain", culture: cells.culture[startCell] }, () =>
+        getAdjective(Names.getCultureShort(cells.culture[startCell]))
+      ),
+      "Avalanche"
+    );
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -607,7 +618,12 @@ class ZonesModule {
       });
     }
 
-    const name = `${getAdjective(Names.getCultureShort(cells.culture[startCell]))} Fault`;
+    const name = this.describe(
+      Names.generate({ entity: "mountain", culture: cells.culture[startCell] }, () =>
+        getAdjective(Names.getCultureShort(cells.culture[startCell]))
+      ),
+      "Fault"
+    );
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -657,7 +673,7 @@ class ZonesModule {
       });
     }
 
-    const name = `${getAdjective(pack.burgs[cells.burg[startCell]].name!)} Flood`;
+    const name = this.describe(getAdjective(pack.burgs[cells.burg[startCell]].name!), "Flood");
     pack.zones.push({
       i: pack.zones.length,
       name,
@@ -696,7 +712,12 @@ class ZonesModule {
       });
     }
 
-    const name = `${getAdjective(Names.getCultureShort(cells.culture[startCell]))} Tsunami`;
+    const name = this.describe(
+      Names.generate({ entity: "sea", culture: cells.culture[startCell] }, () =>
+        getAdjective(Names.getCultureShort(cells.culture[startCell]))
+      ),
+      "Tsunami"
+    );
     pack.zones.push({
       i: pack.zones.length,
       name,

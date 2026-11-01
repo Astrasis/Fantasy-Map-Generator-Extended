@@ -8,6 +8,7 @@ import { Burgs } from "@/model/political/burgs-generator";
 import { STATE_FORMS, type State, States, type TariffRule } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import { formatPrice, getArea, getAreaUnit } from "@/model/units";
 import { redrawEmblem, removeEmblem } from "@/renderers/draw-emblems";
 import { goodBadge } from "@/renderers/draw-goods";
@@ -492,7 +493,7 @@ function renderStatesPage(view: TableView<State>): void {
       <fill-box fill="${s.color}" data-col="color"></fill-box>
       <input data-tip="${sentences(t("Name"), t("Click to change"))}" class="stateName name pointer" value="${s.name}" readonly data-col="name" />
       <svg data-tip="${t("Edit Emblem")}" class="coaIcon pointer" viewBox="0 0 200 200" data-col="emblem"><use href="#stateCOA${s.i}"></use></svg>
-      <input data-tip="${sentences(t("Form name"), t("Click to change"))}" class="stateForm name pointer" value="${s.formName || ""}" readonly data-col="form" />
+      <input data-tip="${sentences(t("Form name"), t("Click to change"))}" class="stateForm name pointer" value="${MapText.label("state.form", s.formName || "")}" readonly data-col="form" />
       <div data-col="capital">
         <span data-tip="${sentences(t("State capital"), t("Click to zoom"))}" class="icon-star-empty pointer"></span>
         <div data-tip="${t("Capital name")}" class="stateCapital">${capital}</div>
@@ -671,13 +672,14 @@ function editStateName(state: number): void {
   function regenerateShortNameCulture() {
     const state = +ensureEl("stateNameEditor").dataset.state!;
     const culture = pack.states[state].culture;
-    const name = Names.getState(Names.getCultureShort(culture), culture);
+    const name = Names.getState(Names.getCultureShort(culture), culture, undefined, state);
     ensureEl<HTMLInputElement>("stateNameEditorShort").value = name;
   }
 
   function regenerateShortNameRandom() {
     const base = rand(Names.nameBases.length - 1);
-    const name = Names.getState(Names.getBase(base), undefined as unknown as number, base);
+    const state = +ensureEl("stateNameEditor").dataset.state!;
+    const name = Names.getState(Names.getBase(base), pack.states[state].culture, base, state);
     ensureEl<HTMLInputElement>("stateNameEditorShort").value = name;
   }
 
@@ -697,6 +699,8 @@ function editStateName(state: number): void {
 
     function getFullName() {
       if (!form) return short;
+      if (MapText.chinese)
+        return MapText.format("political.full_name", { name: short, form: MapText.ref("state.form", form) });
       if (!short && form) return `The ${form}`;
       const $regen = ensureEl("stateNameEditorFullRegenerate");
       const tick = +$regen.dataset.tick!;
@@ -750,7 +754,7 @@ function renderNameEditor(): void {
           ${Object.entries(STATE_FORMS)
             .map(
               ([form, names]) =>
-                `<optgroup label="${form}">${names.map(name => `<option value="${name}">${name}</option>`).join("")}</optgroup>`
+                `<optgroup label="${MapText.label("state.form", form)}">${names.map(name => `<option value="${name}">${MapText.label("state.form", name)}</option>`).join("")}</optgroup>`
             )
             .join("")}
         </select>

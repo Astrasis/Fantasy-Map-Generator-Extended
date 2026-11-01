@@ -641,7 +641,9 @@ function cultureRegenerateName(this: HTMLElement): void {
     return;
   }
 
-  const name = Names.getCultureShort(cultureId);
+  const name = Names.generate({ entity: "culture", id: cultureId, culture: cultureId }, () =>
+    Names.getCultureShort(cultureId)
+  );
   (this.parentNode as HTMLElement).querySelector<HTMLInputElement>("input.cultureName")!.value = name;
   Cultures.rename(cultureId, name);
 }
@@ -764,7 +766,12 @@ function cultureRegenerateBurgs(this: HTMLElement): void {
   }
 
   const cultureBurgs = pack.burgs.filter(b => b.culture === cultureId && !b.removed && !b.lock);
-  for (const burg of cultureBurgs) Burgs.rename(burg.i, Names.getCulture(cultureId));
+  for (const burg of cultureBurgs) {
+    Burgs.rename(
+      burg.i,
+      Names.generate({ entity: "burg", id: burg.i, culture: cultureId }, () => Names.getCulture(cultureId))
+    );
+  }
   Layers.draw("labels");
   tip(t("Burg names regenerated: {{burgs}}", { burgs: cultureBurgs.length }), false, "success");
 }

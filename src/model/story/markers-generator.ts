@@ -50,6 +50,8 @@ import { Icons } from "@/model/icons";
 import { States } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Notes } from "@/model/story/notes";
+import { generateMarkerText } from "@/model/text-resources/marker-text";
+import { MapText } from "@/model/text-resources/resources";
 import { convertTemperature, getFriendlyHeight } from "@/model/units";
 import type { PackedGraph } from "@/types/packed-graph";
 import { last } from "@/utils/array-utils";
@@ -76,7 +78,7 @@ const generateDate = (from: number = 100, to: number = 1000): string => {
 
 /** Fallback for a marker with no generated name: "hot-springs" -> "Hot springs" */
 export function getDefaultMarkerName(type: string | undefined): string {
-  return type ? capitalize(type.replaceAll("-", " ")) : "Marker";
+  return type ? MapText.term(`marker.${type}`, capitalize(type.replaceAll("-", " "))) : "Marker";
 }
 
 export interface Marker {
@@ -674,7 +676,13 @@ class MarkersModule {
         add: this.addParty.bind(this)
       }
     ];
-    return config.map(marker => ({ ...marker, icon: Icons.glyph(marker.icon) }));
+    return config.map(marker => ({
+      ...marker,
+      icon: Icons.glyph(marker.icon),
+      add: (target: Marker, cell: number) => {
+        if (!generateMarkerText(target, cell)) marker.add(target, cell);
+      }
+    }));
   }
 
   private resetConfig() {

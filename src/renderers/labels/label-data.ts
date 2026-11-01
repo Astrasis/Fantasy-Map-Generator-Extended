@@ -6,6 +6,7 @@ import { Rivers } from "@/model/physical/river-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { Province } from "@/model/political/provinces-generator";
 import type { State } from "@/model/political/states-generator";
+import { MapText } from "@/model/text-resources/resources";
 import type { LabelData } from "@/renderers/labels/labels";
 import type { Point } from "@/types/global";
 import { fitStateLabel } from "./fit-state-label";
@@ -116,7 +117,7 @@ function buildRiverLabel(river: River, geometry: boolean): LabelData | undefined
     id: `riverLabel${river.i}`,
     entityId: river.i,
     type: "river",
-    text: river.label?.text ?? `${river.name} ${river.type}`,
+    text: river.label?.text ?? MapText.entityName(river.name, "river", river.type),
     group: river.label?.group || "river",
     anchor,
     pathPoints: customPath ?? defaultPath

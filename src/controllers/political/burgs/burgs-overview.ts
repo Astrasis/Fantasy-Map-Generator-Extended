@@ -540,7 +540,10 @@ function regenerateNames(): void {
   // regenerate across the full filtered set (all pages), not just the visible page
   for (const b of getFilteredBurgs()) {
     if (b.lock) continue;
-    b.name = Names.getCulture(b.culture!);
+    Burgs.rename(
+      b.i,
+      Names.generate({ entity: "burg", id: b.i, culture: b.culture }, () => Names.getCulture(b.culture!))
+    );
   }
 
   burgsTable.refresh();

@@ -7,6 +7,7 @@ import {
 } from "@/model/economy/transports-generator";
 import { Options } from "@/model/options/options-model";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { convertSpeed, getDistanceUnit, parseSpeed } from "@/model/units";
 import { Dialog } from "@/ui/dialog/dialog";
 
@@ -105,7 +106,7 @@ function renderTypesPage(view: TableView<Transport>): void {
     ).join("");
 
     lines += /* html */ `<div class="states" data-id="${type.i}">
-      <div data-col="name"><input class="ttName" value="${escapeHtml(type.name)}" data-tip="${t("Name")}" /></div>
+      <div data-col="name"><input class="ttName" value="${escapeHtml(MapText.label("transport", type.name))}" data-tip="${t("Name")}" /></div>
       <div data-col="speed"><input class="ttSpeed" type="number" min="0" step="0.5" value="${convertSpeed(type.speed)}" ${isStay ? "disabled" : ""}
         data-tip="${isStay ? t("Stay types have no speed") : t("Sustained travel speed in {{unit}}/h", { unit })}" /></div>
       <div data-col="hoursPerDay"><input class="ttHours" type="number" min="1" max="${MAX_HOURS_PER_DAY}" step="1" value="${Transports.resolveHoursPerDay(type)}"
@@ -137,7 +138,7 @@ function onNameChange(this: HTMLInputElement): void {
   const type = getLineType(this);
   if (!type) return;
 
-  const newName = this.value.trim();
+  const newName = MapText.code("transport", this.value.trim());
   const isTaken = Transports.all.some(other => other.name === newName && other.i !== type.i);
   if (!newName || isTaken) {
     this.value = type.name;

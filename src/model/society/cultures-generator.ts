@@ -1203,6 +1203,8 @@ class CulturesGenerator {
       centers.add(this.cells.p[center]);
       c.center = center;
       c.i = newId;
+      c.name = Names.generate({ entity: "culture", id: newId, culture: newId }, () => c.name);
+      if (/\p{Script=Han}/u.test(c.name) && c.ancestry) c.ancestry = c.name;
       delete c.odd;
       delete c.sort;
       c.color = colors[i];
@@ -1263,8 +1265,10 @@ class CulturesGenerator {
       ancestry = pack.cultures[culture].ancestry;
     }
 
-    const code = abbreviate(name, pack.cultures.map(c => c.code) as string[]);
     const i = pack.cultures.length;
+    name = Names.generate({ entity: "culture", id: i, culture }, () => name);
+    if (/\p{Script=Han}/u.test(name) && ancestry) ancestry = name;
+    const code = abbreviate(name, pack.cultures.map(c => c.code) as string[]);
     const color = getRandomColor();
 
     const newCulture: Culture = {

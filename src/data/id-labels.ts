@@ -4,9 +4,21 @@ import type { LabelType } from "@/model/annotations/labels-generator";
 import type { DemandCategory } from "@/model/economy/goods-generator";
 import type { TransportDomain } from "@/model/economy/transports-generator";
 import type { Sampling } from "@/model/graph/lattice";
+import { MapText, textKey } from "@/model/text-resources/resources";
 import { t } from "@/utils/i18n";
 
-export const FEATURE_SUBTYPE_LABELS: Record<string, string> = {
+function contentLabels<T extends string>(namespace: string, labels: Record<T, string>): Record<T, string> {
+  for (const key of Object.keys(labels) as T[]) {
+    const fallback = labels[key];
+    Object.defineProperty(labels, key, {
+      enumerable: true,
+      get: () => MapText.term(`${namespace}.${textKey(key)}`, fallback)
+    });
+  }
+  return labels;
+}
+
+export const FEATURE_SUBTYPE_LABELS: Record<string, string> = contentLabels("feature", {
   continent: t("Continent"),
   island: t("Island"),
   isle: t("Isle"),
@@ -21,7 +33,7 @@ export const FEATURE_SUBTYPE_LABELS: Record<string, string> = {
   sea: t("Sea"),
   gulf: t("Gulf"),
   lake: t("Lake")
-};
+});
 
 export const LABEL_TYPE_LABELS: Record<LabelType, string> = {
   state: t("State"),
@@ -40,14 +52,14 @@ export const RELIGION_EXPANSION_LABELS: Record<string, string> = {
   culture: t("culture")
 };
 
-export const RELIGION_TYPE_LABELS: Record<string, string> = {
+export const RELIGION_TYPE_LABELS: Record<string, string> = contentLabels("religion.type", {
   Folk: t("Folk"),
   Organized: t("Organized"),
   Cult: t("Cult"),
   Heresy: t("Heresy")
-};
+});
 
-export const CULTURE_TYPE_LABELS: Record<string, string> = {
+export const CULTURE_TYPE_LABELS: Record<string, string> = contentLabels("culture.type", {
   Generic: t("Generic"),
   Hunting: t("Hunting"),
   Highland: t("Highland"),
@@ -55,14 +67,14 @@ export const CULTURE_TYPE_LABELS: Record<string, string> = {
   Lake: t("Lake"),
   Naval: t("Naval"),
   Nomadic: t("Nomadic")
-};
+});
 
-export const TRANSPORT_DOMAIN_LABELS: Record<TransportDomain, string> = {
+export const TRANSPORT_DOMAIN_LABELS: Record<TransportDomain, string> = contentLabels("transport.domain", {
   land: t("land"),
   water: t("water"),
   air: t("air"),
   stay: t("stay")
-};
+});
 
 export const SHIELD_LABELS: Record<string, string> = {
   heater: t("Heater"),
@@ -140,13 +152,13 @@ export const STYLE_PRESET_LABELS: Record<string, string> = {
   monochrome: t("Monochrome")
 };
 
-export const DEMAND_CATEGORY_LABELS: Record<DemandCategory, string> = {
+export const DEMAND_CATEGORY_LABELS: Record<DemandCategory, string> = contentLabels("demand", {
   food: t("food"),
   utilities: t("utilities"),
   construction: t("construction"),
   military: t("military"),
   luxury: t("luxury")
-};
+});
 
 /** the map's SVG filters, by element id */
 export const FILTER_LABELS: Record<string, string> = {

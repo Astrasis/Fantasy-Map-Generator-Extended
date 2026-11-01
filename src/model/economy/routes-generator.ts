@@ -7,7 +7,9 @@ import type { Point } from "@/model/graph/voronoi";
 import type { River } from "@/model/physical/river-generator";
 import { Rivers } from "@/model/physical/river-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import { isLand } from "@/utils/height-utils";
 import { getAdjective, replaceWholeWord } from "@/utils/language-utils";
 import { log } from "@/utils/logger";
@@ -710,21 +712,21 @@ class RoutesModule {
     for (const { feature, cells, merged } of this.mergeRoutes(mainRoads)) {
       if (merged) continue;
       const points = this.getPoints("roads", cells!, pointsArray);
-      const name = this.generateName({ group: "roads", points });
+      const name = this.generateName({ i: routes.length, group: "roads", points });
       routes.push({ i: routes.length, group: "roads", name, feature, points, tags: [] });
     }
 
     for (const { feature, cells, merged } of this.mergeRoutes(trails)) {
       if (merged) continue;
       const points = this.getPoints("trails", cells!, pointsArray);
-      const name = this.generateName({ group: "trails", points });
+      const name = this.generateName({ i: routes.length, group: "trails", points });
       routes.push({ i: routes.length, group: "trails", name, feature, points, tags: [] });
     }
 
     for (const { feature, cells, merged } of this.mergeRoutes(seaRoutes)) {
       if (merged) continue;
       const points = this.getPoints("searoutes", cells!, pointsArray);
-      const name = this.generateName({ group: "searoutes", points });
+      const name = this.generateName({ i: routes.length, group: "searoutes", points });
       routes.push({ i: routes.length, group: "searoutes", name, feature, points, tags: [] });
     }
 
@@ -1017,7 +1019,20 @@ class RoutesModule {
     return connectivity;
   }
 
-  generateName({ group, points }: { group: string; points: number[][] }): string | undefined {
+  generateName({ i, group, points }: { i?: number; group: string; points: number[][] }): string | undefined {
+    const generated = Names.fromResources({ entity: "route", id: i });
+    if (generated) return generated;
+    if (MapText.chinese && points.length) {
+      const first = points[0][2],
+        last = points.at(-1)![2];
+      const from =
+        pack.burgs[pack.cells.burg[first]]?.name ??
+        Names.generate({ entity: "burg", culture: pack.cells.culture[first] });
+      const to =
+        pack.burgs[pack.cells.burg[last]]?.name ??
+        Names.generate({ entity: "burg", culture: pack.cells.culture[last] });
+      return MapText.format("route.name", { from, to, type: MapText.ref("route", group) });
+    }
     if (points.length < 4) return undefined;
 
     function getBurgName() {

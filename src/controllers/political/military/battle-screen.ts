@@ -5,6 +5,7 @@ import type { Regiment } from "@/model/political/military-generator";
 import { Military } from "@/model/political/military-generator";
 import { Names } from "@/model/society/names-generator";
 import type { Marker } from "@/model/story/markers-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { moveRegiment } from "@/renderers/draw-military";
 import { Layers } from "@/renderers/layers";
 import { Dialog } from "@/ui/dialog/dialog";
@@ -506,15 +507,19 @@ function definePlace(): string | null {
   const burg = cells.burg[i] ? pack.burgs[cells.burg[i]].name : null;
   const getRiver = (riverId: number): string => {
     const river = pack.rivers.find(r => r.i === riverId)!;
-    return `${river.name} ${river.type}`;
+    return MapText.entityName(river.name, "river", river.type);
   };
   const river = !burg && cells.r[i] ? getRiver(cells.r[i]) : null;
-  const proper = burg || river ? null : Names.getCulture(cells.culture[i]);
+  const proper =
+    burg || river
+      ? null
+      : Names.generate({ entity: "marker", culture: cells.culture[i] }, () => Names.getCulture(cells.culture[i]));
   return burg ? burg : river ? river : proper;
 }
 
 function defineBattleName(): string {
   const b = battle!;
+  if (MapText.language !== "en") return MapText.format(`battle.${b.type}`, { place: b.place || "" });
   if (b.type === "field") return `Battle of ${b.place}`;
   if (b.type === "naval") return `Naval Battle of ${b.place}`;
   if (b.type === "siege") return `Siege of ${b.place}`;
@@ -1106,7 +1111,10 @@ function runBattle(): void {
     return;
   }
 
-  const currentPhase = `Attackers: ${b.attackers.phase}, defenders: ${b.defenders.phase}`;
+  const currentPhase = MapText.format("battle.phases", {
+    attacker: MapText.ref("battle.phase", b.attackers.phase || ""),
+    defender: MapText.ref("battle.phase", b.defenders.phase || "")
+  });
   const lastRecord = b.phasesRecord.at(-1);
   if (lastRecord?.phase === currentPhase) lastRecord.count += 1;
   else b.phasesRecord.push({ phase: currentPhase, count: 1 });
@@ -1301,7 +1309,23 @@ function applyResults(): void {
         .map(t => (r.casualties![t] ? `${Math.abs(r.casualties![t])} ${t}` : null))
         .filter((c): c is string => Boolean(c));
       const casualtiesText = casualtiesList.length ? ` Casualties: ${list(casualtiesList)}.` : "";
-      r.note += `<br><br>${battleName} (${options.map.lore.calendar.year} ${options.map.lore.calendar.eraShort}): ${status}. The regiment ${regStatus}.${initialText}${casualtiesText}`;
+      const describeUnits = (units: Record<string, number>) =>
+        Object.entries(units)
+          .filter(([, count]) => count)
+          .map(([unit, count]) => `${MapText.label("military.unit", unit)}：${Math.abs(count)}`)
+          .join("、") || "0";
+      r.note += `<br><br>${
+        MapText.language !== "en"
+          ? MapText.format("battle.regiment_note", {
+              name: battleName,
+              year: options.map.lore.calendar.year,
+              era: options.map.lore.calendar.era,
+              status: MapText.ref("battle.status", status),
+              initial: describeUnits(r.u),
+              casualties: describeUnits(r.casualties!)
+            })
+          : `${battleName} (${options.map.lore.calendar.year} ${options.map.lore.calendar.eraShort}): ${status}. The regiment ${regStatus}.${initialText}${casualtiesText}`
+      }`;
     }
 
     r.u = { ...r.survivors };
@@ -1356,7 +1380,8 @@ function applyResults(): void {
   };
 
   const status = battleStatus[+P(0.7)];
-  const result = `The ${getTypeName()} ended in ${status}`;
+  const result =
+    MapText.language !== "en" ? MapText.label("battle.status", status) : `The ${getTypeName()} ended in ${status}`;
   let legend = `${b.name} took place in ${options.map.lore.calendar.year} ${options.map.lore.calendar.eraShort}. It was fought between ${getSide(
     b.attackers.regiments,
     1
@@ -1367,9 +1392,22 @@ function applyResults(): void {
   legend += getForcesLegend("Attackers", b.attackers);
   legend += getForcesLegend("Defenders", b.defenders);
 
+  if (MapText.language !== "en") {
+    legend = MapText.format("battle.note", {
+      name: b.name,
+      year: options.map.lore.calendar.year,
+      era: options.map.lore.calendar.era,
+      attackers: [...new Set(b.attackers.regiments.map(r => pack.states[r.state].name))].join("、"),
+      defenders: [...new Set(b.defenders.regiments.map(r => pack.states[r.state].name))].join("、"),
+      status: MapText.ref("battle.status", status),
+      attackLoss: getLosses(b.attackers.casualties),
+      defendLoss: getLosses(b.defenders.casualties)
+    });
+  }
+
   if (b.phasesRecord.length) {
     const phasesText = b.phasesRecord.map(r => (r.count > 1 ? `${r.phase} (x${r.count})` : r.phase)).join("<br>");
-    legend += `<br><br>${t("Engagement progression")}:<br>${phasesText}`;
+    legend += `<br><br>${MapText.term("battle.progression")}:<br>${phasesText}`;
   }
 
   marker.note = legend;

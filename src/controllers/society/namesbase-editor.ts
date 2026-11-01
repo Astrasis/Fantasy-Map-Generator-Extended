@@ -1,4 +1,5 @@
 import { max as d3max, min as d3min, mean, median } from "d3";
+import { Controllers } from "@/controllers";
 import { Names } from "@/model/society/names-generator";
 import { getFileName } from "@/services/io/file-name";
 import { speak } from "@/services/speech";
@@ -79,6 +80,7 @@ function renderDialog(): void {
         </fieldset>
       </div>
       <div id="namesbaseBottom">
+        <button id="mapTextResources">${t("Map text resources")}</button>
         <button
           id="namesbaseUpdateExamples"
           data-tip="${t("Re-generate examples based on provided data")}"
@@ -116,6 +118,7 @@ function renderDialog(): void {
     </div>`;
   ensureEl("dialogs").insertAdjacentHTML("beforeend", editorHtml);
 
+  ensureEl("mapTextResources").addEventListener("click", () => Controllers.TextResourcesEditor.open());
   ensureEl("namesbaseSelect").addEventListener("change", updateInputs);
   ensureEl("namesbaseTextarea").addEventListener("change", updateNamesData);
   ensureEl("namesbaseUpdateExamples").addEventListener("click", updateExamples);

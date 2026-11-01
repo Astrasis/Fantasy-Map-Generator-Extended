@@ -177,7 +177,10 @@ function generateNameCulture(): void {
 
 function generateNameRandom(): void {
   const lake = getLake();
-  lake.name = ensureEl<HTMLInputElement>("lakeName").value = Names.getBase(rand(Names.nameBases.length - 1));
+  lake.name = ensureEl<HTMLInputElement>("lakeName").value = Names.generate(
+    { entity: "lake", id: lake.i, culture: pack.cells.culture[lake.firstCell] },
+    () => Names.getBase(rand(Names.nameBases.length - 1))
+  );
 }
 
 function changeLakeSubtype(this: HTMLSelectElement): void {

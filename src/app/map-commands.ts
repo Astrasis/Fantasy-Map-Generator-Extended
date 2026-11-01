@@ -264,6 +264,13 @@ export const MAP_COMMANDS: MapCommand[] = [
     run: () => Controllers.LoreEditor.open()
   },
   {
+    id: "editTextResourcesButton",
+    name: t("Map text resources"),
+    link: true,
+    aliases: "names language chinese lexicon resources 词库 中文",
+    run: () => Controllers.TextResourcesEditor.open()
+  },
+  {
     id: "editNamesBaseButton",
     name: t("Namesbase Editor"),
     link: true,

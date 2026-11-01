@@ -1,6 +1,7 @@
 // Showing and hiding the legend boxes: the map data changes, then the legend layer draws it
 import { color, extent } from "d3";
 import { Legends } from "@/model/annotations/legends";
+import { MapText, textKey } from "@/model/text-resources/resources";
 import { getHeightUnitRatio, metersToHeight } from "@/model/units";
 import { hasHeightTints } from "@/renderers/heightmap/draw-heightmap";
 import { HeightmapColorSchemes } from "@/renderers/heightmap/heightmap-color-schemes";
@@ -18,6 +19,10 @@ function show(name: string, items: LegendItem[], emptyMessage: string): void {
     return void notify(emptyMessage, "error");
   }
   Legends.set(name, items);
+  if (["Altitude", "States", "Biomes", "Cultures", "Religions", "Zones"].includes(name)) {
+    const legend = pack.legends.find(box => box.name === name)!;
+    MapText.bind(legend, "title", `legend.${textKey(name)}`, {}, name);
+  }
   Layers.draw("legend");
 }
 
@@ -95,7 +100,10 @@ function getAltitudeItems(): LegendItem[] {
   const tintedOcean = oceanHeights.options.render && hasHeightTints(oceanHeights.options) && min < SEA_LEVEL;
   const ocean = tintedOcean ? getAltitudeBands(min, value => metersToHeight(-value / ratio)) : [];
 
-  const bands = [...rows(land, landHeights.options.scheme), ...rows(ocean, oceanHeights.options.scheme, " deep")];
+  const bands = [
+    ...rows(land, landHeights.options.scheme),
+    ...rows(ocean, oceanHeights.options.scheme, MapText.term("legend.depth_suffix", " deep"))
+  ];
   return bands.map(([fill, label], i) => [i, fill, label]);
 }
 

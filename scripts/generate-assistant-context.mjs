@@ -14,6 +14,7 @@ const read = path => readFileSync(join(root, path), "utf8");
 
 // Every non-test source file under src, read once
 const paths = readdirSync(join(root, "src"), { recursive: true })
+  .map(path => path.replaceAll("\\", "/"))
   .filter(path => path.endsWith(".ts") && !path.endsWith(".test.ts") && !path.endsWith(".generated.ts"))
   .sort();
 const sources = paths.map(path => read(`src/${path}`));

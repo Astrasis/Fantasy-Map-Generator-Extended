@@ -4,6 +4,8 @@ import { Routes } from "@/model/economy/routes-generator";
 import { MAX_HOURS_PER_DAY, type TransportDomain, Transports } from "@/model/economy/transports-generator";
 import { Rivers } from "@/model/physical/river-generator";
 import type { Burg } from "@/model/political/burgs-generator";
+import { localizeJourney } from "@/model/text-resources/journey-text";
+import { MapText } from "@/model/text-resources/resources";
 import { getDistanceUnitRatio } from "@/model/units";
 import type { Journey, JourneyPoint, JourneySegment } from "@/types/journey";
 import { getCardinalColor, requireColor } from "@/utils/color-utils";
@@ -72,6 +74,7 @@ class JourneysModule {
     const story = generateStoryJourney(this) ?? this.buildFallbackJourney();
     if (!story) return null;
 
+    localizeJourney(story);
     const i = this.getNextId(pack.journeys);
     const journey = { ...story, i, color: getCardinalColor(i) };
     pack.journeys.push(journey);
@@ -83,7 +86,7 @@ class JourneysModule {
     const i = this.getNextId(pack.journeys);
     const journey: Journey = {
       i,
-      name: `Journey ${i + 1}`,
+      name: MapText.format("journey.name", { number: i + 1 }),
       type: DEFAULT_JOURNEY_TYPE,
       color: getCardinalColor(i),
       segments: []
@@ -272,7 +275,7 @@ class JourneysModule {
 
     const segment: JourneySegment = {
       i,
-      name: `Segment ${i + 1}`,
+      name: MapText.format("journey.segment", { number: i + 1 }),
       from: journey.segments.at(-1)?.to,
       transport: transport?.name ?? "Direct",
       speed: transport?.speed ?? 5,

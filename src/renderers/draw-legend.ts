@@ -22,10 +22,10 @@ export function redrawLegend(): void {
   for (const node of Array.from(findEl("legend")?.children ?? []) as SVGGElement[]) {
     if (!names.has(node.dataset.legend ?? "")) node.remove();
   }
-  for (const { name, items } of pack.legends) drawBox(name, items);
+  for (const { name, items, title = name } of pack.legends) drawBox(name, items, title);
 }
 
-function drawBox(name: string, items: LegendItem[]): void {
+function drawBox(name: string, items: LegendItem[], label: string): void {
   const layer = getLayer();
 
   // the store owns the box styling and the column count; the box is redrawn from it every time
@@ -80,7 +80,7 @@ function drawBox(name: string, items: LegendItem[]): void {
     .attr("font-weight", "bold")
     .attr("font-size", "1.2em")
     .attr("class", "legendLabel")
-    .text(name);
+    .text(label);
   const titleWidth = (title.node() as SVGTextElement).getComputedTextLength();
   title.attr("x", colOffset + Math.max(itemsWidth, titleWidth) / 2).attr("y", fontSize * 1.1 + vOffset / 2);
 

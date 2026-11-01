@@ -19,7 +19,7 @@ describe("LegendBoxes", () => {
 
   it("toggles a box in the map data and draws the legend layer each time", () => {
     LegendBoxes.toggle("States", () => items, "No states");
-    expect(pack.legends).toEqual([{ name: "States", items }]);
+    expect(pack.legends).toMatchObject([{ name: "States", title: "States", items }]);
 
     LegendBoxes.toggle("States", () => items, "No states");
     expect(pack.legends).toEqual([]);

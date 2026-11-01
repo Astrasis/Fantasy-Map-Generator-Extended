@@ -35,18 +35,26 @@ reasoning are in [the PRD](../prd/translation.md); this page is the contributor'
 - Use “ ” rather than straight double quotes in visible text.
 - `index.html` keeps only the shell; its text is set from the table in `app/shell.ts`.
 
-## What stays English
+## Map content and stable identifiers
 
-Generated map content (names, legends, chronicles, battle reports), text sent to a language model,
-file formats (CSV headers, export metadata), identifiers, CSS and log messages. Text that reads the
-same in every language is not wrapped either: third-party brand and OS names (Discord, Google Fonts),
-file formats and extensions, color spaces (`HEX`), SVG attribute names, example URLs and placeholders
-like `XIV`. The product names are translated: “Fantasy Map Generator”, “Azgaar's Fantasy Map
-Generator” and “Azgaar Assistant” follow each language's glossary.
+This fork manages generated map text separately through `MapText` in
+`src/model/text-resources/`. Fixed terminology uses semantic IDs; generated descriptions use
+parameterized templates; proper names use configurable lexicons through `Names.generate`.
+See [the resource guide](../TEXT-RESOURCES.zh-CN.md) for the format, language settings and extension workflow.
 
-`t()` output never enters the map: nothing translated is stored in `pack`, `options.map` or the
-`.map` file. An id the data stores in English (a feature subtype, a preset) keeps the id as its value
-and shows a label from `src/data/id-labels.ts`.
+Interface language, map content language and new-name configuration are independent. Changing
+content language refreshes bound automatic text and leaves existing proper names and manually
+edited text intact. Existing English codes used in simulation, lookups and serialization remain
+stable. Display their labels through the map text adapter rather than translating those codes in place.
+
+Text sent to a language model, file-format keys (CSV headers, export metadata), identifiers, CSS
+and log messages keep their original language. Third-party brands, OS names, file extensions,
+color spaces, SVG attribute names and URLs are not translated. Product names continue to use the
+interface catalogs.
+
+`t()` output never enters `pack` or `options.map`. Localized map fields are generated through
+`MapText`, with bindings where they can follow later language changes. UI-only IDs continue to
+use `src/data/id-labels.ts`; map-content labels use the resource adapter.
 
 ## Catalogs
 

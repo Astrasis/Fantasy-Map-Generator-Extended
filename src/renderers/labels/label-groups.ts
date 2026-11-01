@@ -1,5 +1,6 @@
 import type { LabelGroup, LabelType } from "@/model/annotations/labels-generator";
 import type { StylesData } from "@/types/styles";
+import { withCjkFallback } from "@/utils/font-family";
 import { log } from "@/utils/logger";
 
 type LabelGroupStyle = StylesData["labels"]["groups"][string];
@@ -28,7 +29,7 @@ function renderLabelGroup(labels: SVGGElement, groupOptions: LabelGroup): SVGGEl
 export function writeGroupStyle(group: SVGGElement, groupStyle: LabelGroupStyle): void {
   for (const [attribute, value] of Object.entries(groupStyle.attrs)) {
     if (value !== null) {
-      group.setAttribute(attribute, String(value));
+      group.setAttribute(attribute, attribute === "font-family" ? withCjkFallback(String(value)) : String(value));
     } else {
       group.removeAttribute(attribute);
     }

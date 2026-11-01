@@ -1,6 +1,7 @@
 import { quadtree } from "d3";
 import { Routes } from "@/model/economy/routes-generator";
 import { Pack } from "@/model/graph/pack-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
 import { isWater } from "@/utils/height-utils";
@@ -830,7 +831,14 @@ class ReligionsModule {
         )
           continue; // when there is a locked Folk religion for this culture discard duplicate
 
-        const newName = renameOld(nextReligion);
+        const newName = MapText.settings.entityRules[`religion:${index}`]
+          ? Names.generate({ entity: "religion", id: index, culture: nextReligion.culture }, () =>
+              renameOld(nextReligion)
+            )
+          : renameOld(nextReligion);
+        if (nextReligion.deity && MapText.settings.entityRules[`deity:${index}`]) {
+          nextReligion.deity = this.getDeityName(nextReligion.culture, index) ?? nextReligion.deity;
+        }
         const code = abbreviate(newName, codes);
         codes.push(code);
         indexedReligions.push({
@@ -890,7 +898,8 @@ class ReligionsModule {
           ({ type, culture, expansion }) =>
             matchingCultures.has(culture) && type === "Organized" && expansion === "culture"
         );
-      if (haveOrganized && name.slice(0, 3) !== "Old") return `Old ${name}`;
+      if (haveOrganized && name.slice(0, 3) !== "Old" && !name.startsWith(MapText.term("religion.old_prefix", "Old ")))
+        return MapText.format("religion.old", { name }, `Old ${name}`);
       return name;
     }
   }
@@ -982,7 +991,7 @@ class ReligionsModule {
   }
 
   private createHeresy(parent: Religion, center: number, i: number, codes: string[]): Religion {
-    const [name, expansion] = this.generateReligionName("Heresy", "Heresy", parent.deity ?? "", center);
+    const [name, expansion] = this.generateReligionName("Heresy", "Heresy", parent.deity ?? "", center, i);
 
     return {
       i,
@@ -1419,9 +1428,9 @@ class ReligionsModule {
     const color = missingFolk ? cultures[cultureId].color! : getMixedColor(parentReligion.color!, 0.3, 0);
     const form = rw(forms[type]);
     const deity: string | null =
-      form === "Non-theism" || form === "Animism" ? null : (this.getDeityName(cultureId) ?? null);
+      form === "Non-theism" || form === "Animism" ? null : (this.getDeityName(cultureId, i) ?? null);
 
-    const [name, expansion] = this.generateReligionName(type, form, deity ?? "", center);
+    const [name, expansion] = this.generateReligionName(type, form, deity ?? "", center, i);
 
     const code = abbreviate(name, codes);
     const influences = this.getReligionsInRadius(
@@ -1460,19 +1469,29 @@ class ReligionsModule {
   }
 
   // get supreme deity name
-  getDeityName(culture: number): string | undefined {
+  getDeityName(culture: number, id?: number): string | undefined {
     if (culture === undefined) {
       log.error("Please define a culture");
       return;
     }
+    const generated = Names.fromResources({ entity: "deity", id, culture });
+    if (generated) return generated;
     const meaning = this.generateMeaning();
     const cultureName = Names.getCulture(culture);
     return `${cultureName}, The ${meaning}`;
   }
 
-  private generateReligionName(variety: string, form: string, deity: string, center: number): [string, string] {
+  private generateReligionName(
+    variety: string,
+    form: string,
+    deity: string,
+    center: number,
+    id?: number
+  ): [string, string] {
     const { cells, cultures, burgs, states } = pack;
 
+    const generated = Names.fromResources({ entity: "religion", id, culture: cells.culture[center] });
+    if (generated) return [generated, variety === "Folk" ? "culture" : "global"];
     const random = () => Names.getCulture(cells.culture[center]);
     const type = rw(types[form]);
     const supreme = deity.split(/[ ,]+/)[0];

@@ -24,6 +24,8 @@ import { Relief } from "@/model/physical/relief-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Military } from "@/model/political/military-generator";
 import { Names } from "@/model/society/names-generator";
+import { MapText } from "@/model/text-resources/resources";
+import { defaultTextSettings } from "@/model/text-resources/schema";
 import { LocalDB } from "@/services/local-db";
 import { t } from "@/utils/i18n";
 import { log } from "@/utils/logger";
@@ -59,6 +61,7 @@ class OptionsModel {
     return {
       map: {
         seed: "",
+        textResources: defaultTextSettings("zh-CN"),
         graph: { width: 1280, height: 800, points: 10000, sampling: "square", jitter: DEFAULT_JITTER },
         geography: {
           mapSize: 100,
@@ -264,6 +267,8 @@ class OptionsModel {
     const previous = options.map;
     const map = this.getDefaultOptions().map;
     map.seed = previous.seed;
+    map.textResources = previous.textResources;
+    MapText.resetNames();
     map.style = previous.style;
     map.burgs.groups = previous.burgs.groups;
     map.labels.groups = previous.labels.groups;

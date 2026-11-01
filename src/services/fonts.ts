@@ -1,7 +1,9 @@
 import type { StylesData } from "@/types/styles";
 import { tip } from "@/ui/tooltips";
+import { CJK_FONT_FAMILY } from "@/utils/font-family";
 import { t } from "@/utils/i18n";
 import { log } from "@/utils/logger";
+import { findEl } from "@/utils/node-utils";
 
 export type FontDefinition = {
   family: string;
@@ -11,6 +13,7 @@ export type FontDefinition = {
 };
 
 export const fonts: FontDefinition[] = [
+  { family: CJK_FONT_FAMILY, src: `url(${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.otf)` },
   { family: "Arial" },
   { family: "Brush Script MT" },
   { family: "Century Gothic" },
@@ -331,11 +334,17 @@ export async function loadFontsAsDataURI(fonts: FontDefinition[]): Promise<FontD
   const promises = fonts.map(async font => {
     const url = font.src?.match(/url\(['"]?(.+?)['"]?\)/)?.[1];
     if (!url) return font;
-    const resp = await fetch(url);
-    const blob = await resp.blob();
-    const dataURL = await readBlobAsDataURL(blob);
-
-    return { ...font, src: `url('${dataURL}')` };
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!resp.ok) throw new Error(`Font HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const dataURL = await readBlobAsDataURL(blob);
+      return { ...font, src: `url('${dataURL}')` };
+    } catch (error) {
+      if (font.family === CJK_FONT_FAMILY) throw error;
+      log.warn(`Cannot embed font ${font.family}; using installed fallback`);
+      return { family: font.family };
+    }
   });
 
   return await Promise.all(promises);
@@ -357,6 +366,8 @@ export function getUsedFonts(styles: StylesData, notes: string[] = []): FontDefi
     }
   }
 
+  if (/\p{Script=Han}/u.test((findEl("map")?.textContent ?? "") + notes.join("")))
+    usedFontFamilies.add(CJK_FONT_FAMILY);
   const usedFonts = fonts.filter(font => usedFontFamilies.has(font.family));
   return usedFonts;
 }

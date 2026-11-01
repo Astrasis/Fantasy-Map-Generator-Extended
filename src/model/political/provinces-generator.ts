@@ -5,6 +5,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import { Emblems } from "@/model/political/emblems-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
+import { MapText } from "@/model/text-resources/resources";
 import type { Emblem } from "@/types/emblems";
 import { getMixedColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
@@ -138,7 +139,9 @@ class ProvinceModule {
         const burg = stateBurgs[i];
         const c = stateBurgs[i].culture!;
         const nameByBurg = P(0.5);
-        const name = nameByBurg ? stateBurgs[i].name! : Names.getState(Names.getCultureShort(c), c);
+        const name = Names.generate({ entity: "province", id: provinceId, culture: c }, () =>
+          nameByBurg ? stateBurgs[i].name! : Names.getStateLegacy(Names.getCultureShort(c), c)
+        );
         const formName = rw(form);
         form[formName] += 10;
         const fullName = `${name} ${formName}`;
@@ -276,12 +279,12 @@ class ProvinceModule {
         const isleSubtype = !singleIsle && !provCells.find(i => pack.features[cells.f[i]].subtype !== "isle");
         const colony = !singleIsle && !isleSubtype && P(0.5) && !isPassable(s.center, center);
 
-        const name = (() => {
+        const name = Names.generate({ entity: "province", id: provinceId, culture: c }, () => {
           const colonyName = colony && P(0.8) && getColonyName();
           if (colonyName) return colonyName;
-          if (burgCell && P(0.5)) return burgs[burg].name;
-          return Names.getState(Names.getCultureShort(c), c);
-        })();
+          if (burgCell && P(0.5)) return burgs[burg].name!;
+          return Names.getStateLegacy(Names.getCultureShort(c), c);
+        });
 
         const formName = (() => {
           if (singleIsle) return "Island";
@@ -337,6 +340,13 @@ class ProvinceModule {
 
     cells.province = provinceIds;
     pack.provinces = provinces;
+    for (const province of provinces) {
+      if (!province || isStateKept(province.state)) continue;
+      MapText.bind(province, "fullName", "political.full_name", {
+        name: province.name,
+        form: MapText.ref("province.form", province.formName)
+      });
+    }
   }
 
   /** Rename a province; a custom full name or label keeps its pattern when the old name stands in it as a whole word */
@@ -367,7 +377,12 @@ class ProvinceModule {
     const province = this.living(provinceId);
     if (typeof formName !== "string") throw new Error("The form name must be text");
     province.formName = formName.trim();
-    province.fullName = province.formName ? `${province.name} ${province.formName}` : province.name;
+    province.fullName = province.formName
+      ? MapText.bind(province, "fullName", "political.full_name", {
+          name: province.name,
+          form: MapText.ref("province.form", province.formName)
+        })
+      : province.name;
   }
 
   /** Make a burg inside a province its capital */
@@ -418,7 +433,9 @@ class ProvinceModule {
     const old = provinces[cells.province[center]];
     const burg = cells.burg[center];
     const culture = cells.culture[center];
-    const name = burg ? burgs[burg].name! : Names.getState(Names.getCultureShort(culture), culture);
+    const name = Names.generate({ entity: "province", id: i, culture }, () =>
+      burg ? burgs[burg].name! : Names.getStateLegacy(Names.getCultureShort(culture), culture)
+    );
     const formName = old?.formName || "Province";
     const coa = Emblems.generate(
       burg ? burgs[burg].coa : states[state].coa,
@@ -429,6 +446,10 @@ class ProvinceModule {
     coa.shield = Emblems.getShield(culture, state);
     const color = getMixedColor(states[state].color!, 0.2, 0);
     provinces.push({ i, state, center, burg, name, formName, fullName: `${name} ${formName}`, color, coa, tags: [] });
+    MapText.bind(provinces[i], "fullName", "political.full_name", {
+      name,
+      form: MapText.ref("province.form", formName)
+    });
     states[state].provinces = [...(states[state].provinces ?? []), i];
 
     cells.province[center] = i;

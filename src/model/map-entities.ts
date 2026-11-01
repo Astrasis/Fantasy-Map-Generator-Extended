@@ -3,6 +3,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import type { Burg } from "@/model/political/burgs-generator";
 import type { Regiment } from "@/model/political/military-generator";
 import { Names } from "@/model/society/names-generator";
+import { MapText } from "@/model/text-resources/resources";
 import type { LayerId } from "@/renderers/layers";
 import type { Point } from "@/types/global";
 import { t } from "@/utils/i18n";
@@ -148,7 +149,7 @@ class EntityLookup {
       context: ref => {
         const capital = this.byId(pack.states, ref.id)?.capital;
         const name = this.byId(pack.burgs, capital)?.name;
-        return name ? `Capital: ${name}` : "";
+        return name ? MapText.format("context.capital", { name }) : "";
       }
     },
     province: {
@@ -216,7 +217,7 @@ class EntityLookup {
       collection: { field: "rivers", indexed: false, references: { parent: "river", basin: "river" } },
       name: id => {
         const river = this.byId(pack.rivers, id);
-        return river ? `${river.name} ${river.type}` : "";
+        return river ? MapText.entityName(river.name, "river", river.type) : "";
       },
       refs: () => this.refsOf("river", pack.rivers, true),
       element: id => `river${id}`,
@@ -227,7 +228,7 @@ class EntityLookup {
       context: ref => {
         const river = this.byId(pack.rivers, ref.id);
         const basin = this.byId(pack.rivers, river?.basin);
-        return basin?.name ? `${basin.name} basin` : "";
+        return basin?.name ? MapText.format("context.basin", { name: basin.name }) : "";
       }
     },
     route: {
@@ -278,7 +279,10 @@ class EntityLookup {
       highlight: id => `#map use[data-f='${id}']`,
       position: id => this.cellPoint(this.byId(pack.features, id)?.firstCell),
       points: ref => (this.byId(pack.features, ref.id)?.vertices || []).map(i => pack.vertices.p[i]),
-      context: ref => this.byId(pack.features, ref.id)?.subtype || ""
+      context: ref => {
+        const subtype = this.byId(pack.features, ref.id)?.subtype || "";
+        return MapText.language === "en" ? capitalize(subtype) : MapText.label("feature", subtype);
+      }
     },
     zone: {
       label: t("Zones"),
@@ -293,7 +297,7 @@ class EntityLookup {
       isAt: (ref, cell) => Boolean(this.byId(pack.zones, ref.id)?.cells?.includes(cell)),
       position: id => this.chainPoint(this.byId(pack.zones, id)?.cells),
       points: ref => (this.byId(pack.zones, ref.id)?.cells || []).map(i => pack.cells.p[i]),
-      context: ref => this.byId(pack.zones, ref.id)?.type || ""
+      context: ref => MapText.label("zone", this.byId(pack.zones, ref.id)?.type || "")
     },
     journey: {
       label: t("Journeys"),
@@ -338,7 +342,7 @@ class EntityLookup {
           return segment?.name || "";
         }
         const count = this.byId(pack.journeys, ref.id)?.segments.length;
-        return count ? `${count} ${count === 1 ? "segment" : "segments"}` : "";
+        return count ? MapText.format(count === 1 ? "context.segment" : "context.segments", { count }) : "";
       }
     },
     market: {
@@ -416,7 +420,7 @@ class EntityLookup {
       refs: () => this.refsOf("culture", pack.cultures, true),
       highlight: id => `#culture${id}`,
       cells: () => pack.cells.culture,
-      context: ref => this.byId(pack.cultures, ref.id)?.type || ""
+      context: ref => MapText.label("culture.type", this.byId(pack.cultures, ref.id)?.type || "")
     },
     religion: {
       label: t("Religions"),
@@ -436,7 +440,7 @@ class EntityLookup {
       context: ref => {
         const religion = this.byId(pack.religions, ref.id);
         const culture = this.byId(pack.cultures, religion?.culture)?.name;
-        return [religion?.type, culture].filter(Boolean).join(" · ");
+        return [religion?.type && MapText.label("religion.type", religion.type), culture].filter(Boolean).join(" · ");
       }
     },
     biome: {
@@ -467,7 +471,10 @@ class EntityLookup {
         return points[Math.floor(points.length / 2)];
       },
       points: ref => this.goodPoints(ref.id),
-      context: ref => this.byId(pack.goods, ref.id)?.tags?.join(", ") || "",
+      context: ref =>
+        this.byId(pack.goods, ref.id)
+          ?.tags?.map(tag => MapText.label("goods.tag", tag))
+          .join(", ") || "",
       editor: "GoodsEditor"
     },
     cell: {
@@ -477,7 +484,7 @@ class EntityLookup {
       scale: 8,
       layers: [],
       entity: id => (id >= 0 && id < (pack.cells?.i?.length ?? 0) ? { i: id } : undefined),
-      name: id => `Cell ${id}`,
+      name: id => MapText.format("context.cell", { id }),
       refs: () => Array.from(pack.cells?.i ?? [], id => ({ type: "cell" as const, id })),
       position: id => this.cellPoint(id),
       context: ref => this.byId(pack.biomes, pack.cells.biome?.[ref.id])?.name || ""
@@ -491,7 +498,7 @@ class EntityLookup {
       entity: id => this.byId(pack.ice, id),
       name: id => {
         const ice = this.byId(pack.ice, id);
-        return ice ? `${ice.type === "glacier" ? "Glacier" : "Iceberg"} ${id}` : "";
+        return ice ? `${MapText.term(`ice.${ice.type}`)} ${id}` : "";
       },
       refs: () => this.refsOf("ice", pack.ice), // ice 0 is real
       highlight: id => `#ice [data-id="${id}"]`,
@@ -510,7 +517,7 @@ class EntityLookup {
       entity: id => (pack.relief?.[id] ? { i: id } : undefined),
       name: id => {
         const icon = pack.relief?.[id];
-        return icon && "type" in icon ? capitalize(icon.type) : t("Relief icon");
+        return icon && "type" in icon ? MapText.term(`relief.${icon.type}`, capitalize(icon.type)) : t("Relief icon");
       },
       refs: () => (pack.relief ?? []).map((_, id) => ({ type: "relief" as const, id })),
       position: id => {
@@ -525,7 +532,7 @@ class EntityLookup {
       scale: 4,
       layers: ["rulers"],
       entity: id => (pack.measurers?.[id] ? { i: id } : undefined),
-      name: id => pack.measurers?.[id]?.type || "",
+      name: id => MapText.label("measurer", pack.measurers?.[id]?.type || ""),
       refs: () => (pack.measurers ?? []).map((_, id) => ({ type: "measurer" as const, id })),
       points: ref => pack.measurers?.[ref.id]?.points ?? [],
       editor: "MeasurersEditor"
@@ -539,7 +546,11 @@ class EntityLookup {
       entity: id => this.byId(pack.deals, id),
       name: id => {
         const deal = this.byId(pack.deals, id);
-        return deal ? `${this.byId(pack.goods, deal.good)?.name || "Goods"} deal` : "";
+        return deal
+          ? MapText.format("context.deal", {
+              name: this.byId(pack.goods, deal.good)?.name || MapText.term("default.goods")
+            })
+          : "";
       },
       refs: () => this.refsOf("deal", pack.deals),
       points: ref => {
@@ -567,7 +578,7 @@ class EntityLookup {
       entity: id => this.byId(options.map.transports, id),
       name: id => this.byId(options.map.transports, id)?.name || "",
       refs: () => this.refsOf("transport", options.map.transports),
-      context: ref => this.byId(options.map.transports, ref.id)?.domain || "",
+      context: ref => MapText.label("transport.domain", this.byId(options.map.transports, ref.id)?.domain || ""),
       editor: "TransportEditor"
     },
     nameBase: {

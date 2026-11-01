@@ -1,10 +1,11 @@
 import { getDefaultNameBases, type NameBase } from "@/data/name-bases";
+import { MapText, type NameRequest } from "@/model/text-resources/resources";
 import { last } from "@/utils/array-utils";
 import { sentences, t } from "@/utils/i18n";
 import { isVowel } from "@/utils/language-utils";
 import { log } from "@/utils/logger";
 import { notify } from "@/utils/notices";
-import { P, ra, rand } from "@/utils/probability-utils";
+import { P, rand } from "@/utils/probability-utils";
 import { capitalize } from "@/utils/string-utils";
 
 // Markov chain lookup table: key is a letter (or empty string for word start), value is array of possible next syllables
@@ -16,6 +17,14 @@ const SYLLABIC = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 class NamesGenerator {
   nameBases: NameBase[] = this.getNameBases();
   chains: (MarkovChain | null)[] = []; // Markov chains for namebases
+
+  fromResources(request: NameRequest): string | undefined {
+    return MapText.name(request, (base, min, max, random) => this.getBase(base, min, max, undefined, random));
+  }
+
+  generate(request: NameRequest, fallback?: () => string): string {
+    return this.fromResources(request) ?? fallback?.() ?? this.getBase(1);
+  }
 
   calculateChain(namesList: string): MarkovChain {
     const chain: MarkovChain = [] as unknown as MarkovChain;
@@ -71,7 +80,8 @@ class NamesGenerator {
   }
 
   // generate name using Markov's chain
-  getBase(base: number, min?: number, max?: number, dupl?: string): string {
+  getBase(base: number, min?: number, max?: number, dupl?: string, random: () => number = Math.random): string {
+    const choose = (values: string[]) => values[Math.floor(random() * values.length)];
     if (base === undefined) {
       log.error("Please define a base");
       return "ERROR";
@@ -101,7 +111,7 @@ class NamesGenerator {
     if (dupl !== "") dupl = this.nameBases[base].d;
 
     let v = data[""],
-      cur = ra(v),
+      cur = choose(v),
       w = "";
     for (let i = 0; i < 20; i++) {
       if (cur === "") {
@@ -120,7 +130,7 @@ class NamesGenerator {
       }
 
       w += cur;
-      cur = ra(v);
+      cur = choose(v);
     }
 
     // parse word to get a final name
@@ -147,7 +157,7 @@ class NamesGenerator {
 
     if (name.length < 2) {
       log.error("Name is too short! Random name will be selected");
-      name = ra(this.nameBases[base].b.split(","));
+      name = choose(this.nameBases[base].b.split(","));
     }
 
     return name;
@@ -197,7 +207,16 @@ class NamesGenerator {
   }
 
   // generate state name based on capital or random name and culture-specific suffix
-  getState(name: string, culture: number, base?: number): string {
+  getState(name: string, culture: number, base?: number, id?: number): string {
+    const generated = this.fromResources({ entity: "state", id, culture });
+    if (generated) return generated;
+    if (MapText.rule({ entity: "state", id, culture }).language?.startsWith("zh") && /\p{Script=Han}/u.test(name))
+      return name;
+    return this.getStateLegacy(name, culture, base);
+  }
+
+  /** Original state morphology, also used as the fallback for other entity types. */
+  getStateLegacy(name: string, culture: number, base?: number): string {
     if (name === undefined) {
       log.error("Please define a base name");
       return "ERROR";
@@ -276,6 +295,8 @@ class NamesGenerator {
 
   // generate name for the map
   getMapName(): string {
+    const generated = this.fromResources({ entity: "map" });
+    if (generated) return generated;
     const base = P(0.7) ? 2 : P(0.5) ? rand(0, 6) : rand(0, 31);
     if (!this.nameBases[base]) {
       notify(t("Namebase is not found"), "error");
@@ -294,7 +315,8 @@ class NamesGenerator {
 
   /** The calendar era: a name base plus "Era", weighted to the base most eras are built on */
   getEra(): string {
-    return `${this.getBaseShort(P(0.7) ? 1 : rand(this.nameBases.length))} Era`;
+    const name = this.generate({ entity: "era" }, () => this.getBaseShort(P(0.7) ? 1 : rand(this.nameBases.length)));
+    return MapText.format("calendar.era", { name });
   }
 
   /** The abbreviation an era name suggests, which the user may override */

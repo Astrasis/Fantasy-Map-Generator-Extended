@@ -567,7 +567,9 @@ async function getMapURL(type: string, config: GetMapURLOptions = {}): Promise<s
     const usedFonts = getUsedFonts(styles);
     const fontsToLoad = usedFonts.filter(font => font.src);
     if (fontsToLoad.length) {
-      const dataURLfonts = await loadFontsAsDataURI(fontsToLoad);
+      const dataURLfonts = (await loadFontsAsDataURI(fontsToLoad)).filter(font => font.src);
+      // SVG images can fire onload before embedded fonts are decoded for canvas.
+      if (type !== "svg") await Promise.all(dataURLfonts.map(({ family, src }) => new FontFace(family, src!).load()));
 
       const fontFaces = dataURLfonts
         .map(({ family, src, unicodeRange = "", variant = "normal" }) => {

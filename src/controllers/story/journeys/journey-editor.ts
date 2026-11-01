@@ -7,6 +7,7 @@ import {
   resolveCellPlace
 } from "@/model/story/journeys/journey-places";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { convertSpeed, formatSpeed, getDistanceUnit, parseSpeed } from "@/model/units";
 import { startJourneyTravel, stopJourneyTravel } from "@/renderers/journey-travel";
 import { Layers } from "@/renderers/layers";
@@ -130,7 +131,7 @@ function renderDialog(journey: Journey): void {
       </label>
       <label for="journeyType" data-tip="${t("Kind of travel this is: a quest, a caravan, a campaign")}"
         style="flex: 0 1 14em; grid-template-columns: 3.2em 1fr">${t("Type")}:
-        <input id="journeyType" type="text" value="${escapeHtml(journey.type)}" />
+        <input id="journeyType" type="text" value="${escapeHtml(MapText.label("journey.type", journey.type))}" />
       </label>
     </div>
 
@@ -250,7 +251,7 @@ function renderSegmentLine(journey: Journey, segment: JourneySegment): string {
     <div data-col="transport"><select class="segTransport" data-tip="${t("Transport type, sets the default speed and where the segment may go")}">${Transports.all
       .map(
         type =>
-          `<option value="${escapeHtml(type.name)}" ${type.name === segment.transport ? "selected" : ""}>${escapeHtml(type.name)}</option>`
+          `<option value="${escapeHtml(type.name)}" ${type.name === segment.transport ? "selected" : ""}>${escapeHtml(MapText.label("transport", type.name))}</option>`
       )
       .join("")}</select></div>
     <div data-tip="${t("Segment distance")}" data-col="distance">${rn(Journeys.getSegmentDistance(segment))} ${unit}</div>
@@ -378,7 +379,7 @@ function onNameInput(this: HTMLInputElement): void {
 
 function onTypeInput(this: HTMLInputElement): void {
   const journey = getJourney();
-  if (journey && this.value.trim()) Journeys.setType(journey.i, this.value);
+  if (journey && this.value.trim()) Journeys.setType(journey.i, MapText.code("journey.type", this.value));
 }
 
 function onColorInput(this: HTMLInputElement): void {

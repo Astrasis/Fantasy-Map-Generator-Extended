@@ -1,6 +1,7 @@
 import { Controllers } from "@/controllers";
 import { cellEndpointLabel, getCellPoint } from "@/model/story/journeys/journey-places";
 import { Journeys } from "@/model/story/journeys/journeys-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { convertSpeed, formatSpeed, getDistanceUnit } from "@/model/units";
 import { startJourneyTravel, stopJourneyTravel } from "@/renderers/journey-travel";
 import { Layers } from "@/renderers/layers";
@@ -86,7 +87,9 @@ function getFilteredJourneys(): Journey[] {
 
   return pack.journeys.filter(journey => {
     const places = [cellEndpointLabel(getStart(journey)), cellEndpointLabel(getEnd(journey))];
-    return [journey.name, journey.type, ...places].some(value => (value || "").toLowerCase().includes(searchText));
+    return [journey.name, journey.type, MapText.label("journey.type", journey.type), ...places].some(value =>
+      (value || "").toLowerCase().includes(searchText)
+    );
   });
 }
 
@@ -180,7 +183,7 @@ function renderJourneysPage(view: TableView<Journey>): void {
         <input class="journeyColor" type="color" value="${journey.color}" style="flex: none; width: 1em; height: 1em; padding: 0" data-tip="${sentences(t("Journey color"), t("Click to change"))}" />
         <span data-tip="${t("Name")}: ${escapeHtml(journey.name)}">${escapeHtml(journey.name)}</span>
       </div>
-      <div data-tip="${t("Kind of travel this is")}" data-col="type">${escapeHtml(journey.type)}</div>
+      <div data-tip="${t("Kind of travel this is")}" data-col="type">${escapeHtml(MapText.label("journey.type", journey.type))}</div>
       ${renderEndpoint("from", getStart(journey))}
       ${renderEndpoint("to", getEnd(journey))}
       <div data-tip="${t("Total distance")}" data-col="distance">${rn(totalDistance)} ${unit}</div>

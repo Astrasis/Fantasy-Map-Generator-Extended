@@ -53,9 +53,10 @@ if (typeof Range !== "undefined" && typeof Range.prototype.getBoundingClientRect
 // Tests run silent; a test that checks a log turns its level back on
 Object.assign(log.enabled, { time: false, info: false, warn: false, error: false });
 
-// The configuration global the app installs at boot, so a unit test gets the same defaults. The
-// model is loaded last and dynamically: it reaches the modules that own each default, and those
-// expect the stubs above to be in place
+// Existing behavior tests use English; multilingual tests select their own map text settings.
+// Load the model after the stubs required by the modules that own the defaults.
 const { Options } = await import("@/model/options/options-model");
 
+const { defaultTextSettings } = await import("@/model/text-resources/schema");
 (globalThis as Record<string, unknown>).options ??= Options.getDefaultOptions();
+options.map.textResources = defaultTextSettings();

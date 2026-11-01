@@ -10,6 +10,7 @@ import { CULTURE_TYPES } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import type { Emblem } from "@/types/emblems";
 import { getMixedColor, getRandomColor, requireColor } from "@/utils/color-utils";
 import { FlatQueue } from "@/utils/flat-queue";
@@ -268,7 +269,7 @@ class StatesModule {
       const capitalName = capital.name ?? "";
       const basename =
         capitalName.length < 9 && capital.cell % 5 === 0 ? capitalName : Names.getCulture(culture, 3, 6, "");
-      const name = Names.getState(basename, culture);
+      const name = Names.getState(basename, culture, undefined, stateId);
       const nomadic = [1, 2, 3, 4].includes(pack.cells.biome[capital.cell]);
       const type = nomadic
         ? "Nomadic"
@@ -310,7 +311,7 @@ class StatesModule {
 
       const expansionism = rn(Math.random() * sizeVariety + 1, 1);
       const basename = burg.name!.length < 9 && each5th(burg.cell) ? burg.name! : Names.getCultureShort(burg.culture!);
-      const name = Names.getState(basename, burg.culture!);
+      const name = Names.getState(basename, burg.culture!, undefined, burg.i);
       const type = pack.cultures[burg.culture!].type;
       const coa = Emblems.generate(null, null, null, type);
       coa.shield = Emblems.getShield(burg.culture!);
@@ -564,10 +565,18 @@ class StatesModule {
     const neighbors = state.neighbors?.length ? state.neighbors : [0];
     return neighbors
       .map((i: number) => {
-        const name = i && P(0.8) ? pack.states[i].name : Names.getCultureShort(state.culture);
+        const name =
+          i && P(0.8)
+            ? pack.states[i].name
+            : Names.generate({ entity: "state", culture: state.culture }, () => Names.getCultureShort(state.culture));
         const start = gauss(options.map.lore.calendar.year - 100, 150, 1, options.map.lore.calendar.year - 6);
         const end = start + gauss(4, 5, 1, options.map.lore.calendar.year - start - 1);
-        return { name: `${getAdjective(name)} ${rw(wars)}`, start, end, attacker: state.i!, defender: i };
+        const campaign = { name: "", start, end, attacker: state.i!, defender: i };
+        MapText.bind(campaign, "name", "war.campaign", {
+          name: getAdjective(name),
+          kind: MapText.ref("war", rw(wars))
+        });
+        return campaign;
       })
       .sort((a, b) => a.start - b.start);
   }
@@ -682,9 +691,11 @@ class StatesModule {
       const dd = states[defender].diplomacy as string[]; // defender relations;
 
       // start an ongoing war
-      const name = `${an}-${trimVowels(dn)}ian War`;
+      const name = MapText.chinese
+        ? MapText.format("war.name", { attacker: an, defender: dn })
+        : `${an}-${trimVowels(dn)}ian War`;
       const start = options.map.lore.calendar.year - gauss(2, 3, 0, 10);
-      const war = [name, `${an} declared a war on its rival ${dn}`];
+      const war = [name, MapText.format("history.declaration", { attacker: an, defender: dn })];
       const campaign: Campaign = { name, start, attacker, defender };
       states[attacker].campaigns!.push(campaign);
       states[defender].campaigns!.push(campaign);
@@ -693,7 +704,7 @@ class StatesModule {
       ad.forEach((r, d) => {
         if (r === "Suzerain") {
           attackers.push(d);
-          war.push(`${an}'s vassal ${states[d].name} joined the war on attackers side`);
+          war.push(MapText.format("history.vassal_attack", { leader: an, name: states[d].name }));
         }
       });
 
@@ -701,7 +712,7 @@ class StatesModule {
       dd.forEach((r, d) => {
         if (r === "Suzerain") {
           defenders.push(d);
-          war.push(`${dn}'s vassal ${states[d].name} joined the war on defenders side`);
+          war.push(MapText.format("history.vassal_defend", { leader: dn, name: states[d].name }));
         }
       });
 
@@ -712,14 +723,16 @@ class StatesModule {
       dd.forEach((r, d) => {
         if (r !== "Ally" || states[d].diplomacy!.includes("Vassal")) return;
         if (states[d].diplomacy![attacker] !== "Rival" && ap / dp > 2 * gauss(1.6, 0.8, 0, 10, 2)) {
-          const reason = states[d].diplomacy!.includes("Enemy") ? "Being already at war," : `Frightened by ${an},`;
-          war.push(`${reason} ${states[d].name} severed the defense pact with ${dn}`);
+          const reason = states[d].diplomacy!.includes("Enemy")
+            ? MapText.format("history.busy")
+            : MapText.format("history.frightened", { name: an });
+          war.push(MapText.format("history.pact_end", { reason, name: states[d].name, defender: dn }));
           dd[d] = states[d].diplomacy![defender] = "Suspicion";
           return;
         }
         defenders.push(d);
         dp += stateAreas[d] * states[d].expansionism;
-        war.push(`${dn}'s ally ${states[d].name} joined the war on defenders side`);
+        war.push(MapText.format("history.ally_defend", { leader: dn, name: states[d].name }));
 
         // ally vassals join
         states[d]
@@ -728,7 +741,7 @@ class StatesModule {
           .forEach(v => {
             defenders.push(v);
             dp += stateAreas[v] * states[v].expansionism;
-            war.push(`${states[d].name}'s vassal ${states[v].name} joined the war on defenders side`);
+            war.push(MapText.format("history.vassal_defend", { leader: states[d].name, name: states[v].name }));
           });
       });
 
@@ -737,18 +750,18 @@ class StatesModule {
         if (r !== "Ally" || states[d].diplomacy!.includes("Vassal") || defenders.includes(d)) return;
         const name = states[d].name;
         if (states[d].diplomacy![defender] !== "Rival" && (P(0.2) || ap <= dp * 1.2)) {
-          war.push(`${an}'s ally ${name} avoided entering the war`);
+          war.push(MapText.format("history.avoided", { leader: an, name }));
           return;
         }
         const allies = states[d].diplomacy!.map((r, d) => (r === "Ally" ? d : 0)).filter(d => d);
         if (allies.some(ally => defenders.includes(ally))) {
-          war.push(`${an}'s ally ${name} did not join the war as its allies are in war on both sides`);
+          war.push(MapText.format("history.divided", { leader: an, name }));
           return;
         }
 
         attackers.push(d);
         ap += stateAreas[d] * states[d].expansionism;
-        war.push(`${an}'s ally ${name} joined the war on attackers side`);
+        war.push(MapText.format("history.ally_attack", { leader: an, name }));
 
         // ally vassals join
         states[d]
@@ -757,7 +770,7 @@ class StatesModule {
           .forEach(v => {
             attackers.push(v);
             ap += stateAreas[v] * states[v].expansionism;
-            war.push(`${states[d].name}'s vassal ${states[v].name} joined the war on attackers side`);
+            war.push(MapText.format("history.vassal_attack", { leader: states[d].name, name: states[v].name }));
           });
       });
 
@@ -986,9 +999,14 @@ class StatesModule {
       "Marches"
     ];
     if (!state.formName) return state.name;
-    if (!state.name && state.formName) return `The ${state.formName}`;
+    const values = {
+      name: state.name,
+      adjective: getAdjective(state.name),
+      form: MapText.ref("state.form", state.formName)
+    };
+    if (!state.name) return MapText.bind(state, "fullName", "state.full_only", values);
     const adjName = adjForms.includes(state.formName) && !/-| /.test(state.name);
-    return adjName ? `${getAdjective(state.name)} ${state.formName}` : `${state.formName} of ${state.name}`;
+    return MapText.bind(state, "fullName", adjName ? "state.full_adjective" : "state.full_of", values);
   }
 
   /** Rename a state; a custom full name or label keeps its pattern when the old name stands in it as a whole word */
@@ -1060,6 +1078,16 @@ class StatesModule {
   getRelationRecord(subjectId: number, objectId: number, oldRelation: string | undefined, newRelation: string) {
     const subject = pack.states[subjectId].name;
     const object = pack.states[objectId].name;
+    if (MapText.language !== "en") {
+      const text = MapText.format("history.relation_change", {
+        subject,
+        object,
+        relation: MapText.ref("diplomacy", newRelation)
+      });
+      return oldRelation === "Enemy"
+        ? [MapText.term("history.war_termination"), MapText.format("history.peace", { subject, object }), text]
+        : [MapText.term("history.relation_change"), text];
+    }
     const { title, text } = RELATIONS[newRelation].event ?? {
       title: "Relations change",
       text: () => `${subject}-${getAdjective(object)} relations changed to ${newRelation.toLowerCase()}`
@@ -1094,7 +1122,7 @@ class StatesModule {
     const basename = center % 5 === 0 ? burgs[capital].name! : Names.getCulture(culture);
     const coa = Emblems.generate(burgs[capital].coa, 0.4, null, cultures[culture].type);
     coa.shield = Emblems.getShield(culture, undefined);
-    return this.found(Names.getState(basename, culture), capital, coa, [center]);
+    return this.found(Names.getState(basename, culture, undefined, pack.states.length), capital, coa, [center]);
   }
 
   /** A new state around a capital burg, taking the given cells from their state and provinces. Returns its id */

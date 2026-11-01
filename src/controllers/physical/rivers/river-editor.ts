@@ -6,6 +6,7 @@ import type { River } from "@/model/physical/river-generator";
 import { Rivers } from "@/model/physical/river-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import { redrawRiver as redrawRiverShape, setEditedRiver } from "@/renderers/draw-rivers";
 import { Layers } from "@/renderers/layers";
 import { speak } from "@/services/speech";
@@ -163,7 +164,7 @@ function updateRiverData(): void {
   const r = getRiver();
 
   ensureEl<HTMLInputElement>("riverName").value = r.name;
-  ensureEl<HTMLInputElement>("riverType").value = r.type;
+  ensureEl<HTMLInputElement>("riverType").value = MapText.label("river", r.type);
   ensureEl<HTMLInputElement>("riverTags").value = Tags.format(r.tags);
   updateLockIcon(r);
 
@@ -307,7 +308,7 @@ function changeName(this: HTMLInputElement): void {
 
 function changeType(this: HTMLInputElement): void {
   if (!this.value.trim()) return;
-  Rivers.setType(getRiver().i, this.value);
+  Rivers.setType(getRiver().i, MapText.code("river", this.value));
   Layers.draw("labels");
 }
 
@@ -327,7 +328,10 @@ function generateNameCulture(): void {
 }
 
 function generateNameRandom(): void {
-  const name = Names.getBase(rand(Names.nameBases.length - 1));
+  const river = getRiver();
+  const name = Names.generate({ entity: "river", id: river.i, culture: pack.cells.culture[river.mouth] }, () =>
+    Names.getBase(rand(Names.nameBases.length - 1))
+  );
   ensureEl<HTMLInputElement>("riverName").value = name;
   Rivers.rename(getRiver().i, name);
   Layers.draw("labels");

@@ -3,6 +3,7 @@ import { color, shuffler } from "d3";
 import { Icons } from "@/model/icons";
 import { CULTURE_TYPES, type CultureType } from "@/model/society/cultures-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import type { IconSet } from "@/types/icons";
 import type { PackedGraph } from "@/types/packed-graph";
 import { requireColor } from "@/utils/color-utils";
@@ -1071,6 +1072,10 @@ export class GoodsModule {
 
   restoreDefaults() {
     pack.goods = structuredClone(this.defaultGoods);
+    for (const good of pack.goods) {
+      MapText.bind(good, "name", MapText.ref("goods", good.name).term);
+      MapText.bind(good, "unit", MapText.ref("unit", good.unit).term);
+    }
     this.sync();
   }
 

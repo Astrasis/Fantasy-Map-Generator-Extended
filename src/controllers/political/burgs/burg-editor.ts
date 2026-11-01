@@ -369,7 +369,11 @@ function changeName(): void {
 
 function generateNameRandom(): void {
   const base = rand(Names.nameBases.length - 1);
-  ensureEl<HTMLInputElement>("burgName").value = Names.getBase(base);
+  const id = getSelectedId();
+  ensureEl<HTMLInputElement>("burgName").value = Names.generate(
+    { entity: "burg", id, culture: pack.burgs[id].culture },
+    () => Names.getBase(base)
+  );
   changeName();
 }
 
@@ -392,7 +396,9 @@ function changeCulture(this: HTMLSelectElement): void {
 function generateNameCulture(): void {
   const id = getSelectedId();
   const culture = pack.burgs[id].culture!;
-  ensureEl<HTMLInputElement>("burgName").value = Names.getCulture(culture);
+  ensureEl<HTMLInputElement>("burgName").value = Names.generate({ entity: "burg", id, culture }, () =>
+    Names.getCulture(culture)
+  );
   changeName();
 }
 

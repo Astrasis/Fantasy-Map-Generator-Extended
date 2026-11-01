@@ -179,7 +179,7 @@ class RiverModule {
       Object.assign(river, { source, length, discharge, width, cells: riverCells });
     } else {
       const basin = this.getBasin(parent);
-      const name = this.getName(mouth);
+      const name = this.getName(mouth, riverId);
       const type = this.getType({ i: riverId, length, parent } as River);
       rivers.push({
         i: riverId,
@@ -695,13 +695,14 @@ class RiverModule {
       river.parent = this.getParent(river.i);
       river.basin = this.getBasin(river.i);
       if (river.lock) continue; // a locked river keeps its name and type
-      river.name = this.getName(river.mouth);
+      river.name = this.getName(river.mouth, river.i);
       river.type = this.getType(river);
     }
   }
 
-  getName(cell: number) {
-    return Names.getCulture(pack.cells.culture[cell]);
+  getName(cell: number, id?: number) {
+    const culture = pack.cells.culture[cell];
+    return Names.generate({ entity: "river", id, culture }, () => Names.getCulture(culture));
   }
 
   getType({ i, length, parent }: River) {

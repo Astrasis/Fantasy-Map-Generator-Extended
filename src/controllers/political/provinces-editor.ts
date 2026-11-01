@@ -15,6 +15,7 @@ import { Provinces } from "@/model/political/provinces-generator";
 import type { State } from "@/model/political/states-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import { getArea, getAreaUnit } from "@/model/units";
 import { redrawEmblem, redrawEmblems, removeEmblem } from "@/renderers/draw-emblems";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
@@ -396,7 +397,7 @@ function renderProvincesPage(view: TableView<Province>): void {
       <fill-box data-col="color" fill="${p.color}"></fill-box>
       <input data-col="name" data-tip="${sentences(t("Name"), t("Click to change"))}" class="name pointer" value="${p.name}" readonly />
       <svg data-col="emblem" data-tip="${t("Edit Emblem")}" class="coaIcon pointer" viewBox="0 0 200 200"><use href="#provinceCOA${p.i}"></use></svg>
-      <input data-col="form" data-tip="${sentences(t("Form name"), t("Click to change"))}" class="name pointer" value="${p.formName}" readonly />
+      <input data-col="form" data-tip="${sentences(t("Form name"), t("Click to change"))}" class="name pointer" value="${MapText.label("province.form", p.formName || "")}" readonly />
       <div data-col="capital">
         <span data-tip="${sentences(t("Province capital"), t("Click to zoom"))}" class="icon-star-empty pointer ${p.burg ? "" : "placeholder"}"></span>
         <select data-tip="${sentences(t("Province capital"), t("Click to select from burgs within the state"), t("No capital means the province is governed from the state capital"))}" class="cultureBase ${p.burgs!.length ? "" : "placeholder"}">${p.burgs!.length ? getCapitalOptions(p.burgs!, p.burg) : ""}</select>
@@ -802,13 +803,19 @@ function closeProvinceNameEditor(): void {
 function regenerateShortNameCulture(): void {
   const province = +ensureEl("provinceNameEditor").dataset.province!;
   const culture = pack.cells.culture[pack.provinces[province].center];
-  const name = Names.getState(Names.getCultureShort(culture), culture);
+  const name = Names.generate({ entity: "province", id: province, culture }, () =>
+    Names.getStateLegacy(Names.getCultureShort(culture), culture)
+  );
   ensureEl<HTMLInputElement>("provinceNameEditorShort").value = name;
 }
 
 function regenerateShortNameRandom(): void {
   const base = rand(Names.nameBases.length - 1);
-  const name = Names.getState(Names.getBase(base), undefined as unknown as number, base);
+  const province = +ensureEl("provinceNameEditor").dataset.province!;
+  const culture = pack.cells.culture[pack.provinces[province].center];
+  const name = Names.generate({ entity: "province", id: province, culture }, () =>
+    Names.getStateLegacy(Names.getBase(base), culture, base)
+  );
   ensureEl<HTMLInputElement>("provinceNameEditorShort").value = name;
 }
 
@@ -827,6 +834,8 @@ function regenerateFullName(): void {
   const form = ensureEl<HTMLSelectElement>("provinceNameEditorSelectForm").value;
   const getFullName = (): string => {
     if (!form) return short;
+    if (MapText.chinese)
+      return MapText.format("political.full_name", { name: short, form: MapText.ref("province.form", form) });
     if (!short && form) return `The ${form}`;
     return `${short} ${form}`;
   };

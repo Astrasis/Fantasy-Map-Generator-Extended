@@ -125,7 +125,9 @@ class BurgModule {
         burg.i = burgId;
         burg.state = burgId;
         burg.culture = cells.culture[burg.cell];
-        burg.name = Names.getCultureShort(burg.culture);
+        burg.name = Names.generate({ entity: "burg", id: burgId, culture: burg.culture }, () =>
+          Names.getCultureShort(burg.culture!)
+        );
         burg.feature = cells.f[burg.cell];
         burg.capital = 1;
         burg.tags = [];
@@ -152,7 +154,7 @@ class BurgModule {
 
           const burgId = burgs.length;
           const culture = cells.culture[cell];
-          const name = Names.getCulture(culture);
+          const name = Names.generate({ entity: "burg", id: burgId, culture }, () => Names.getCulture(culture));
           const feature = cells.f[cell];
           burgs.push({
             cell,
@@ -805,7 +807,7 @@ class BurgModule {
       i: burgId,
       state: cells.state[cellId],
       culture,
-      name: Names.getCulture(culture),
+      name: Names.generate({ entity: "burg", id: burgId, culture }, () => Names.getCulture(culture)),
       feature: cells.f[cellId],
       capital: 0,
       port: 0,
@@ -907,7 +909,7 @@ class BurgModule {
       }
 
       const culture = cells.culture[cell];
-      const name = Names.getCulture(culture);
+      const name = Names.generate({ entity: "burg", id, culture }, () => Names.getCulture(culture));
       newBurgs.push({ cell, x, y, state: stateId, i: id, culture, name, capital, feature: cells.f[cell] });
       burgsTree.add([x, y]);
       cells.burg[cell] = id;

@@ -31,7 +31,8 @@ async function addOnClick(event: MouseEvent): Promise<void> {
   const cell = Pack.findCell(point[0], point[1]);
   if (cell === undefined) return;
 
-  const text = Names.getCulture(pack.cells.culture[cell]);
+  const culture = pack.cells.culture[cell];
+  const text = Names.generate({ entity: "marker", culture }, () => Names.getCulture(culture));
   const lastSelected = await Controllers.LabelsEditor.getLastSelectedGroup();
   const group = Labels.findGroup(lastSelected, "added").name;
   const [x, y] = point;

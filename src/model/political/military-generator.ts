@@ -1,6 +1,7 @@
 import { quadtree, sum } from "d3";
 import { Pack } from "@/model/graph/pack-generator";
 import { Icons } from "@/model/icons";
+import { MapText } from "@/model/text-resources/resources";
 import type { MilitaryUnit } from "@/types/military";
 import { nth } from "@/utils/language-utils";
 import { minmax, rn, si } from "@/utils/number-utils";
@@ -525,7 +526,10 @@ class MilitaryModule {
         : cells.burg[r.cell] && pack.burgs[cells.burg[r.cell]]
           ? pack.burgs[cells.burg[r.cell]].name
           : null;
-    const number = nth(regiments.filter(reg => reg.n === r.n && reg.i < r.i).length + 1);
+    const index = regiments.filter(reg => reg.n === r.n && reg.i < r.i).length + 1;
+    if (MapText.chinese)
+      return MapText.format(r.n ? "military.fleet" : "military.regiment", { place: proper || "", number: index });
+    const number = nth(index);
     const form = r.n ? "Fleet" : "Regiment";
     return `${number}${proper ? ` (${proper}) ` : ` `}${form}`;
   }
@@ -559,6 +563,20 @@ class MilitaryModule {
       ? rand(campaign.start, campaign.end || options.map.lore.calendar.year)
       : gauss(options.map.lore.calendar.year - 100, 150, 1, options.map.lore.calendar.year - 6);
     const conflict = campaign ? ` during the ${campaign.name}` : "";
+    if (MapText.chinese) {
+      const conflict = campaign ? MapText.format("military.conflict", { campaign: campaign.name }) : "";
+      r.note =
+        MapText.format("military.foundation", { name: r.name, year, era: options.map.lore.calendar.era, conflict }) +
+        (base ? MapText.format("military.base", { name: r.name, place: base }) : "") +
+        (r.a
+          ? MapText.format("military.composition", {
+              units: Object.entries(r.u)
+                .map(([unit, count]) => `${MapText.label("military.unit", unit)}：${count}`)
+                .join("、")
+            })
+          : "");
+      return;
+    }
     r.note = `Regiment was formed in ${year} ${options.map.lore.calendar.era}${conflict}. ${station}${troops}`;
   }
 
@@ -720,7 +738,9 @@ class MilitaryModule {
 
     const { year, eraShort } = options.map.lore.calendar;
     const record = regiment.note ? ` Its record: ${regiment.note}` : "";
-    const merger = `${regiment.name} merged into the regiment (${year} ${eraShort}).${record}`;
+    const merger = MapText.chinese
+      ? MapText.format("military.merge", { source: regiment.name, target: target.name, record: regiment.note || "" })
+      : `${regiment.name} merged into the regiment (${year} ${eraShort}).${record}`;
     target.note = target.note ? `${target.note}<br><br>${merger}` : merger;
     this.remove(stateId, regimentId);
   }

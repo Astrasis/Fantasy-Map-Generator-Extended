@@ -6,6 +6,7 @@ import { MAX_DENSITY, MIN_DENSITY } from "@/data/graph-density";
 import { LANGUAGE_CODES } from "@/data/languages";
 import { MAX_JITTER, SAMPLINGS } from "@/model/graph/lattice";
 import { Icons } from "@/model/icons";
+import { defaultTextSettings, textSettingsSchema } from "@/model/text-resources/schema";
 import type { LayerId } from "@/renderers/layers";
 import { log } from "@/utils/logger";
 import { count, degrees, hexColor, ids, nonNegative, percent, positive, ratio } from "@/utils/schema-utils";
@@ -176,6 +177,7 @@ const units = z.strictObject({
  */
 export const mapSchema = z.strictObject({
   seed: z.string(),
+  textResources: textSettingsSchema.default(() => defaultTextSettings()),
   graph: z.strictObject({ width: positive, height: positive, points: positive, sampling, jitter }),
   geography,
   climate,

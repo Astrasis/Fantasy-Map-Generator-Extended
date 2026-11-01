@@ -58,6 +58,7 @@ import { Markers } from "@/model/story/markers-generator";
 import { Notes } from "@/model/story/notes";
 import { Styles } from "@/model/styles/styles";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import * as units from "@/model/units";
 import { fitLegendBox } from "@/renderers/draw-legend";
 import { EmblemRenderer } from "@/renderers/emblems/renderer";
@@ -152,6 +153,7 @@ const FMG = {
   Legends,
   Lore,
   MapEntities,
+  MapText,
   MapIntegrity,
   MapRestoration,
   Markers,
@@ -223,5 +225,7 @@ const FMG = {
   drawPath,
   getVertexPath: (cells: number[]) => pathUtils.getVertexPath(cells, pack)
 };
+
+export type FMGApi = typeof FMG;
 
 Object.defineProperty(window, "FMG", { value: FMG });

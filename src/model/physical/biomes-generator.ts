@@ -1,5 +1,6 @@
 import { mean } from "d3";
 import type { ReliefPool } from "@/model/physical/relief-generator";
+import { MapText } from "@/model/text-resources/resources";
 import { requireColor } from "@/utils/color-utils";
 import { rn } from "@/utils/number-utils";
 import { requireName } from "@/utils/validation-utils";
@@ -70,15 +71,19 @@ function getDefaultBiomes(): Biome[] {
   );
   const cost = [10, 200, 150, 60, 50, 70, 70, 80, 90, 200, 1000, 5000, 150];
 
-  return name.map((name, i) => ({
-    i,
-    name,
-    color: color[i],
-    habitability: habitability[i],
-    iconsDensity: iconsDensity[i],
-    icons: icons[i],
-    cost: cost[i]
-  }));
+  return name.map((name, i) => {
+    const biome = {
+      i,
+      name,
+      color: color[i],
+      habitability: habitability[i],
+      iconsDensity: iconsDensity[i],
+      icons: icons[i],
+      cost: cost[i]
+    };
+    MapText.bind(biome, "name", MapText.ref("biome", name).term);
+    return biome;
+  });
 }
 
 // hot ↔ cold [>19°C; <-4°C]; dry ↕ wet

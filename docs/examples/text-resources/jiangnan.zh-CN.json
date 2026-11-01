@@ -1,0 +1,54 @@
+{
+  "format": "fmg-text-resources",
+  "version": 1,
+  "id": "example.jiangnan",
+  "name": "江南水乡示例",
+  "language": "zh-CN",
+  "priority": 20,
+  "enabled": true,
+  "terms": {
+    "biome.tundra": "苔原"
+  },
+  "templates": {},
+  "lexicons": [
+    {
+      "id": "example.jiangnan.burg",
+      "name": "江南城镇",
+      "language": "zh-CN",
+      "entities": ["burg"],
+      "style": "jiangnan",
+      "enabled": true,
+      "weight": 1,
+      "min": 2,
+      "max": 5,
+      "samples": [
+        {"text": "柳汀", "weight": 3},
+        "苇桥",
+        "桃溪镇",
+        "荷浦",
+        "南塘",
+        "棠溪"
+      ],
+      "tokens": {
+        "stem": ["溪南", "枫桥", "柳汀", "云浦", "梅溪", "竹里", "荷塘", "松湾", "桃源", "芦洲"],
+        "modifier": ["柳", "荷", "梅", "桃", "竹", "芦", "松", "枫"],
+        "place": ["汀", "浦", "塘", "溪", "桥", "湾", "洲", "渡"]
+      },
+      "strategies": [
+        {"kind": "sample", "weight": 2},
+        {
+          "kind": "morpheme",
+          "weight": 3,
+          "templates": [
+            {"text": "{modifier}{place}", "weight": 3},
+            {"text": "{stem}镇", "weight": 2},
+            {"text": "{stem}", "weight": 1}
+          ]
+        }
+      ],
+      "suffixes": ["镇", "城"],
+      "forbidden": ["荷荷", "柳柳"],
+      "unique": true
+    }
+  ]
+}

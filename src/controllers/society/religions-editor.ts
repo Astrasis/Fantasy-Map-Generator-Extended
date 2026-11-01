@@ -5,6 +5,7 @@ import { Pack } from "@/model/graph/pack-generator";
 import type { Religion } from "@/model/society/religions-generator";
 import { Religions } from "@/model/society/religions-generator";
 import { Tags } from "@/model/tags";
+import { MapText } from "@/model/text-resources/resources";
 import { getArea, getAreaUnit } from "@/model/units";
 import { Layers } from "@/renderers/layers";
 import { LegendBoxes } from "@/renderers/legend-boxes";
@@ -378,7 +379,7 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
         ${getTypeOptions(r.type)}
       </select>
       <input data-tip="${t("Religion form")}" class="religionForm"
-        value="${r.form}" autocorrect="off" spellcheck="false" data-col="form" />
+        value="${MapText.label("religion.form", r.form)}" autocorrect="off" spellcheck="false" data-col="form" />
       <div data-col="deity">
         <span data-tip="${t("Click to re-generate supreme deity")}" class="icon-arrows-cw pointer"></span>
         <input data-tip="${t("Religion supreme deity")}" class="religionDeity"
@@ -610,7 +611,7 @@ function religionChangeType(this: HTMLSelectElement): void {
 function religionChangeForm(this: HTMLInputElement): void {
   const religionId = +(this.parentNode as HTMLElement).dataset.id!;
   (this.parentNode as HTMLElement).dataset.form = this.value;
-  if (this.value.trim()) Religions.setForm(religionId, this.value);
+  if (this.value.trim()) Religions.setForm(religionId, MapText.code("religion.form", this.value));
 }
 
 function religionChangeDeity(this: HTMLInputElement): void {
@@ -635,7 +636,7 @@ function regenerateDeity(this: HTMLElement): void {
   const row = this.closest(".states") as HTMLElement;
   const religionId = +row.dataset.id!;
   const cultureId = pack.religions[religionId].culture;
-  const deity = Religions.getDeityName(cultureId) ?? "";
+  const deity = Religions.getDeityName(cultureId, religionId) ?? "";
   row.dataset.deity = deity;
   pack.religions[religionId].deity = deity;
   (this.nextElementSibling as HTMLInputElement).value = deity;

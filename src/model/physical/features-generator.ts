@@ -439,6 +439,20 @@ class FeatureModule {
   }
 
   getName(feature: Feature): string {
+    const entity =
+      feature.type === "lake"
+        ? "lake"
+        : feature.type === "ocean"
+          ? feature.subtype === "sea"
+            ? "sea"
+            : feature.subtype === "gulf"
+              ? "gulf"
+              : "ocean"
+          : feature.subtype === "continent"
+            ? "continent"
+            : "island";
+    const generated = Names.fromResources({ entity, id: feature.i, culture: pack.cells.culture[feature.firstCell] });
+    if (generated) return generated;
     if (feature.type === "ocean") return this.getOceanName(feature);
     if (P(0.1)) return ra(ADJECTIVES);
     const cell = feature.type === "lake" ? feature.shoreline?.[0] || feature.firstCell : feature.firstCell;
