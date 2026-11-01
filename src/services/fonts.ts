@@ -13,7 +13,7 @@ export type FontDefinition = {
 };
 
 export const fonts: FontDefinition[] = [
-  { family: CJK_FONT_FAMILY, src: `url(${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.otf)` },
+  { family: CJK_FONT_FAMILY, src: `url(${import.meta.env.BASE_URL}fonts/NotoSansSC-Regular.woff2)` },
   { family: "Arial" },
   { family: "Brush Script MT" },
   { family: "Century Gothic" },
