@@ -873,6 +873,11 @@ function toggleTranslateExtent(el: HTMLElement): void {
 function loadVoices(): void {
   let attempts = 0;
   const select = optionInput<HTMLSelectElement>("speakerVoice");
+  if (typeof speechSynthesis === "undefined") {
+    select.options.add(new Option(t("No voices available"), ""));
+    select.disabled = true;
+    return;
+  }
 
   const interval = setInterval(() => {
     const voices = speechSynthesis.getVoices();
@@ -891,6 +896,7 @@ function loadVoices(): void {
 }
 
 function testSpeaker(): void {
+  if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") return;
   const speech = new SpeechSynthesisUtterance(t("The quick brown fox jumps over the lazy dog"));
   const voices = speechSynthesis.getVoices();
   if (voices.length) speech.voice = voices[Number(options.app.ui.speakerVoice)] ?? speech.voice;

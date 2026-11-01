@@ -1,7 +1,16 @@
 import Alea from "alea";
 import english from "@/data/text-resources/en.json";
 import chinese from "@/data/text-resources/zh-CN.json";
-import { generateLexiconName, type LegacyGenerator, type RandomSource, weighted } from "./name-engine";
+import frontier from "@/data/text-resources/zh-frontier.json";
+import jiangnan from "@/data/text-resources/zh-jiangnan.json";
+import woodland from "@/data/text-resources/zh-woodland.json";
+import {
+  generateLexiconName,
+  type LegacyGenerator,
+  type NameAttemptReport,
+  type RandomSource,
+  weighted
+} from "./name-engine";
 import {
   defaultTextSettings,
   type Lexicon,
@@ -11,8 +20,18 @@ import {
   resourcePackSchema,
   type TextSettings
 } from "./schema";
+import { templateParameters, templateProblem } from "./template-contracts";
 
 export type TextValues = Record<string, string | number | { term: string; fallback?: string }>;
+
+export interface TextResolution {
+  value?: string;
+  source: "override" | "pack" | "builtin" | "missing";
+  language: string;
+  packId?: string;
+  fallback: boolean;
+  shadowed: string[];
+}
 
 interface TextBinding {
   id: string;
@@ -21,6 +40,7 @@ interface TextBinding {
   last: string;
 }
 interface TextEntity {
+  literalFields?: string[];
   textResources?: Record<string, TextBinding>;
 }
 export interface NameRequest {
@@ -28,9 +48,28 @@ export interface NameRequest {
   id?: number | string;
   culture?: number;
   rule?: NamingRule;
+  previousName?: string;
 }
 
-const builtins: ResourcePack[] = [english, chinese].map(pack => resourcePackSchema.parse(pack));
+export interface NamingDiagnostic {
+  entity: NameEntity;
+  id?: number | string;
+  language: string;
+  reason: "missing" | "exhausted" | "fallback";
+  lexicons: string[];
+  attempts: number;
+  rejected: NameAttemptReport["rejected"];
+}
+export interface NamingStatistics {
+  requests: number;
+  generated: number;
+  failed: number;
+  fallbacks: number;
+}
+
+const builtins: ResourcePack[] = [english, chinese, jiangnan, frontier, woodland].map(pack =>
+  resourcePackSchema.parse(pack)
+);
 const legacySettings = defaultTextSettings();
 export const textKey = (value: string): string =>
   value
@@ -39,11 +78,15 @@ export const textKey = (value: string): string =>
     .replace(/^_|_$/g, "");
 const matches = (a: string, b: string): boolean => a === b || a.split("-")[0] === b.split("-")[0];
 
-class TextResourceManager {
+export class TextResourceManager {
+  constructor(private readonly settingsProvider?: () => TextSettings) {}
   private used = new Map<string, Set<string>>();
   readonly missing = new Set<string>();
+  readonly namingDiagnostics: NamingDiagnostic[] = [];
+  readonly namingStatistics: NamingStatistics = { requests: 0, generated: 0, failed: 0, fallbacks: 0 };
 
   get settings(): TextSettings {
+    if (this.settingsProvider) return this.settingsProvider();
     return typeof options === "undefined" ? legacySettings : (options.map?.textResources ?? legacySettings);
   }
 
@@ -72,14 +115,39 @@ class TextResourceManager {
       );
   }
 
+  resolve(section: "terms" | "templates", id: string, language = this.language): TextResolution {
+    const languages = [...new Set([language, "en"])];
+    for (const current of languages) {
+      const override =
+        this.settings.overrides[current]?.[section][id] ??
+        this.settings.overrides[current.split("-")[0]]?.[section][id];
+      const packs = this.active(current).filter(pack => pack[section][id] !== undefined);
+      const common = { language: current, fallback: !matches(current, language) };
+      if (override !== undefined)
+        return { ...common, value: override, source: "override", shadowed: packs.map(pack => pack.id) };
+      if (packs.length)
+        return {
+          ...common,
+          value: packs[0][section][id],
+          source: "pack",
+          packId: packs[0].id,
+          shadowed: packs.slice(1).map(pack => pack.id)
+        };
+    }
+    const value = builtins[0][section][id];
+    return {
+      value,
+      source: value === undefined ? "missing" : "builtin",
+      language: "en",
+      fallback: language !== "en",
+      shadowed: []
+    };
+  }
+
   private lookup(section: "terms" | "templates", id: string, language: string): string | undefined {
-    const overrides = this.settings.overrides;
-    const override = overrides[language]?.[section][id] ?? overrides[language.split("-")[0]]?.[section][id];
-    if (override !== undefined) return override;
-    const value = this.active(language).find(pack => pack[section][id] !== undefined)?.[section][id];
-    if (value !== undefined) return value;
-    if (language !== "en") this.missing.add(`${language}:${section}:${id}`);
-    return this.active("en").find(pack => pack[section][id] !== undefined)?.[section][id] ?? builtins[0][section][id];
+    const result = this.resolve(section, id, language);
+    if (result.fallback || result.value === undefined) this.missing.add(`${language}:${section}:${id}`);
+    return result.value;
   }
 
   term(id: string, fallback = id, language = this.language): string {
@@ -91,26 +159,49 @@ class TextResourceManager {
     return code ? this.term(`${namespace}.${textKey(code)}`, code) : "";
   }
 
-  /** Convert a translated editor value back to its canonical legacy code. */
-  code(namespace: string, value: string): string {
-    for (const [id, canonical] of Object.entries(english.terms)) {
-      if (id.startsWith(`${namespace}.`) && this.term(id) === value) return canonical;
-    }
-    return value;
+  choices(namespace: string): { code: string; label: string }[] {
+    const prefix = `${namespace}.`;
+    return Object.entries(english.terms)
+      .filter(([id]) => id.startsWith(prefix) && !id.slice(prefix.length).includes("."))
+      .map(([id, code]) => ({ code, label: this.term(id) }));
+  }
+
+  isLiteral(entity: object, field: string): boolean {
+    return !!(entity as TextEntity).literalFields?.includes(field);
+  }
+
+  setLiteral(entity: object, field: string, literal: boolean): void {
+    const target = entity as TextEntity;
+    const fields = new Set(target.literalFields ?? []);
+    if (literal) fields.add(field);
+    else fields.delete(field);
+    if (fields.size) target.literalFields = [...fields];
+    else delete target.literalFields;
+  }
+
+  field<T extends object>(entity: T, field: keyof T & string, namespace: string): string {
+    const value = String(entity[field] ?? "");
+    return this.isLiteral(entity, field) ? value : this.label(namespace, value);
   }
 
   /** Names may already contain a generic suffix; retain them verbatim in CJK. */
-  entityName(name: string, namespace: string, code: string): string {
+  entityName(name: string, namespace: string, code: string, literal = false): string {
     if (/\p{Script=Han}/u.test(name)) return name;
-    const type = this.label(namespace, code);
+    const type = literal ? code : this.label(namespace, code);
     return name.endsWith(type) ? name : `${name} ${type}`;
   }
 
   format(id: string, values: TextValues = {}, fallback = id): string {
-    const template = this.lookup("templates", id, this.language) ?? fallback;
-    return template.replace(/\{([\w.-]+)\}/g, (token, name: string) => {
+    let template = this.lookup("templates", id, this.language) ?? fallback;
+    if (templateProblem(id, template)) {
+      this.missing.add(`template:invalid:${id}`);
+      template = builtins[0].templates[id] ?? fallback;
+    }
+    const missing = templateParameters(template).filter(key => values[key] === undefined);
+    if (missing.length) this.missing.add(`template:parameters:${id}:${missing.join(",")}`);
+    return template.replace(/\{([\w.-]+)\}/g, (_token, name: string) => {
       const value = values[name];
-      return typeof value === "object" ? this.term(value.term, value.fallback) : String(value ?? token);
+      return typeof value === "object" ? this.term(value.term, value.fallback) : String(value ?? "");
     });
   }
 
@@ -170,9 +261,12 @@ class TextResourceManager {
     return (entity as TextEntity).textResources?.[field]?.fallback ?? String(entity[field] ?? "");
   }
 
-  resetNames(): void {
+  resetNames(resetCounters = true): void {
     this.used.clear();
     this.missing.clear();
+    this.namingDiagnostics.length = 0;
+    Object.assign(this.namingStatistics, { requests: 0, generated: 0, failed: 0, fallbacks: 0 });
+    if (resetCounters) this.settings.nameCounters = {};
   }
 
   reserveNames(entity: NameEntity, names: Iterable<string | undefined>): void {
@@ -206,32 +300,108 @@ class TextResourceManager {
     return [...definitions.values()];
   }
 
-  name(
-    request: NameRequest,
-    legacy?: LegacyGenerator,
-    random: RandomSource = Math.random,
-    history = this.used
-  ): string | undefined {
+  allowsLegacy(request: NameRequest): boolean {
+    const rule = this.rule(request);
+    return (!rule.lexicon && (!rule.language || rule.language === "legacy")) || rule.fallback === "legacy";
+  }
+
+  failureName(request: NameRequest): string {
+    if (request.previousName) return request.previousName;
+    const collection: Partial<Record<NameEntity, string>> = {
+      burg: "burgs",
+      state: "states",
+      province: "provinces",
+      culture: "cultures",
+      religion: "religions",
+      deity: "religions",
+      river: "rivers",
+      route: "routes",
+      marker: "markers",
+      lake: "features",
+      ocean: "features",
+      sea: "features",
+      gulf: "features",
+      island: "features",
+      continent: "features"
+    };
+    if (typeof pack !== "undefined" && request.id !== undefined) {
+      const data: unknown = Reflect.get(pack, collection[request.entity] ?? "");
+      if (Array.isArray(data)) {
+        const entity = (data as { i?: number; name?: string; deity?: string }[]).find(item => item?.i === request.id);
+        const old = request.entity === "deity" ? entity?.deity : entity?.name;
+        if (old) return old;
+      }
+    }
+    const language = this.rule(request).language ?? this.language;
+    const id = request.id ?? this.settings.nameCounters?.[`${request.entity}:anonymous`] ?? 0;
+    return language.startsWith("zh") ? `未命名（${id}）` : `Unnamed (${request.entity}:${id})`;
+  }
+
+  name(request: NameRequest, legacy?: LegacyGenerator, random?: RandomSource, history = this.used): string | undefined {
     const rule = this.rule(request);
     if (!rule.lexicon && (!rule.language || rule.language === "legacy")) return undefined;
-    const candidates = this.lexicons().filter(
-      base =>
-        base.enabled &&
-        base.entities.includes(request.entity) &&
-        (rule.lexicon
-          ? base.id === rule.lexicon
-          : matches(base.language, rule.language ?? "en") && (!rule.style || base.style === rule.style))
+    const record = history === this.used;
+    if (record) this.namingStatistics.requests++;
+    if (!random) {
+      const key = `${request.entity}:${request.id ?? "anonymous"}`;
+      this.settings.nameCounters ??= {};
+      const counters = this.settings.nameCounters;
+      const sequence = counters[key] ?? 0;
+      counters[key] = sequence + 1;
+      random = Alea(typeof options === "undefined" ? "" : String(options.map?.seed ?? ""), key, String(sequence));
+    }
+    const available = this.lexicons().filter(
+      base => base.enabled && base.weight > 0 && base.entities.includes(request.entity)
     );
+    const primary = available.filter(base =>
+      rule.lexicon
+        ? base.id === rule.lexicon
+        : matches(base.language, rule.language ?? "en") && (!rule.style || base.style === rule.style)
+    );
+    const policy = rule.fallback ?? (rule.lexicon ? "none" : "language");
+    const language = primary[0]?.language ?? rule.language ?? "en";
+    const secondary =
+      policy === "language"
+        ? available.filter(base => !primary.includes(base) && matches(base.language, language))
+        : [];
     const used = history.get(request.entity) ?? new Set<string>();
     history.set(request.entity, used);
-    while (candidates.length) {
-      const base = weighted(candidates, item => item.weight, random);
-      if (!base) break;
-      const value = generateLexiconName(base, random, used, legacy);
-      if (value) return value;
-      candidates.splice(candidates.indexOf(base), 1);
+    const report: NameAttemptReport = { attempts: 0, rejected: {} };
+    const tried: string[] = [];
+    const diagnose = (reason: NamingDiagnostic["reason"]) => {
+      if (!record) return;
+      this.namingDiagnostics.push({
+        entity: request.entity,
+        id: request.id,
+        language,
+        reason,
+        lexicons: [...tried],
+        ...report
+      });
+      if (this.namingDiagnostics.length > 200) this.namingDiagnostics.shift();
+    };
+    for (const [index, candidates] of [primary, secondary].entries()) {
+      while (candidates.length) {
+        const base = weighted(candidates, item => item.weight, random);
+        if (!base) break;
+        tried.push(base.id);
+        const value = generateLexiconName(base, random, used, legacy, report);
+        if (value) {
+          if (record) {
+            this.namingStatistics.generated++;
+            if (index) this.namingStatistics.fallbacks++;
+          }
+          if (index) diagnose("fallback");
+          return value;
+        }
+        candidates.splice(candidates.indexOf(base), 1);
+      }
     }
-    this.missing.add(`name:${request.entity}:${rule.lexicon ?? rule.language}`);
+    if (record) {
+      this.namingStatistics.failed++;
+      this.missing.add(`name:${request.entity}:${rule.lexicon ?? rule.language}`);
+    }
+    diagnose(tried.length ? "exhausted" : "missing");
     return undefined;
   }
 

@@ -1,5 +1,6 @@
 /** Read a text out loud in the voice picked in the options */
 export const speak = (text: string): void => {
+  if (typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") return;
   const speaker = new SpeechSynthesisUtterance(text);
 
   const voices = speechSynthesis.getVoices();

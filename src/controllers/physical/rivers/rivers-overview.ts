@@ -226,7 +226,7 @@ function renderRiversPage(view: TableView<River>): void {
       >
         <span data-tip="${t("Locate on map")}" class="icon-target" data-col="locate"></span>
         <div data-tip="${t("Name")}" data-col="name">${r.name}</div>
-        <div data-tip="${t("River type name")}" data-col="type">${MapText.label("river", r.type)}</div>
+        <div data-tip="${t("River type name")}" data-col="type">${MapText.field(r, "type", "river")}</div>
         <div data-tip="${t("River discharge (flux power)")}" data-col="discharge">${discharge}</div>
         <div data-tip="${t("River length from source to mouth")}" data-col="length">${length}</div>
         <div data-tip="${t("River mouth width")}" data-col="width">${width}</div>

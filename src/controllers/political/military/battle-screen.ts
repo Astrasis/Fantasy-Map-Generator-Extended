@@ -507,7 +507,7 @@ function definePlace(): string | null {
   const burg = cells.burg[i] ? pack.burgs[cells.burg[i]].name : null;
   const getRiver = (riverId: number): string => {
     const river = pack.rivers.find(r => r.i === riverId)!;
-    return MapText.entityName(river.name, "river", river.type);
+    return MapText.entityName(river.name, "river", river.type, MapText.isLiteral(river, "type"));
   };
   const river = !burg && cells.r[i] ? getRiver(cells.r[i]) : null;
   const proper =

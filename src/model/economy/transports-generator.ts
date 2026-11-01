@@ -17,6 +17,7 @@ export interface Transport {
   /** Hours of travel a day sustains with this transport: a caravan walks 8, a dirigible drifts 24 */
   hoursPerDay?: number; // absent in maps saved before it became configurable
   icon?: string;
+  literalFields?: string[];
 }
 
 export const MAX_HOURS_PER_DAY = 24;

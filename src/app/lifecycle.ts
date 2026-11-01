@@ -40,6 +40,7 @@ export async function boot(): Promise<void> {
   declareDefaultFonts();
 
   Options.restore();
+  await Options.restoreTextResources();
   await Options.restoreIcons(); // kept in IndexedDB, and needed before the first map draws
   adoptLegacyIconSlots(options.map.military.units); // the unit types a browser kept from before v1.154.0
   syncOptionInputs();

@@ -26,6 +26,7 @@ import {
   type TableView
 } from "@/ui/dialog/table";
 import { zoomTo } from "@/ui/map/zoom";
+import { mountTermChoice } from "@/ui/term-choice";
 import { tip } from "@/ui/tooltips";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl, findEl } from "@/utils/node-utils";
@@ -131,7 +132,7 @@ function renderDialog(journey: Journey): void {
       </label>
       <label for="journeyType" data-tip="${t("Kind of travel this is: a quest, a caravan, a campaign")}"
         style="flex: 0 1 14em; grid-template-columns: 3.2em 1fr">${t("Type")}:
-        <input id="journeyType" type="text" value="${escapeHtml(MapText.label("journey.type", journey.type))}" />
+        <input id="journeyType" type="text" value="${escapeHtml(MapText.field(journey, "type", "journey.type"))}" />
       </label>
     </div>
 
@@ -171,7 +172,9 @@ function renderDialog(journey: Journey): void {
       })
   });
   ensureEl("journeyName").addEventListener("input", onNameInput);
-  ensureEl("journeyType").addEventListener("input", onTypeInput);
+  mountTermChoice(ensureEl<HTMLInputElement>("journeyType"), journey, "type", "journey.type", value =>
+    Journeys.setType(journey.i, value)
+  );
   ensureEl("journeyColor").addEventListener("input", onColorInput);
   ensureEl("journeyAddSegment").addEventListener("click", addSegment);
   ensureEl("journeyEditTransport").addEventListener("click", () => void Controllers.TransportEditor.open());
@@ -251,7 +254,7 @@ function renderSegmentLine(journey: Journey, segment: JourneySegment): string {
     <div data-col="transport"><select class="segTransport" data-tip="${t("Transport type, sets the default speed and where the segment may go")}">${Transports.all
       .map(
         type =>
-          `<option value="${escapeHtml(type.name)}" ${type.name === segment.transport ? "selected" : ""}>${escapeHtml(MapText.label("transport", type.name))}</option>`
+          `<option value="${escapeHtml(type.name)}" ${type.name === segment.transport ? "selected" : ""}>${escapeHtml(MapText.field(type, "name", "transport"))}</option>`
       )
       .join("")}</select></div>
     <div data-tip="${t("Segment distance")}" data-col="distance">${rn(Journeys.getSegmentDistance(segment))} ${unit}</div>
@@ -375,11 +378,6 @@ function updateTotals(journey: Journey): void {
 function onNameInput(this: HTMLInputElement): void {
   const journey = getJourney();
   if (journey && this.value.trim()) Journeys.rename(journey.i, this.value);
-}
-
-function onTypeInput(this: HTMLInputElement): void {
-  const journey = getJourney();
-  if (journey && this.value.trim()) Journeys.setType(journey.i, MapText.code("journey.type", this.value));
 }
 
 function onColorInput(this: HTMLInputElement): void {

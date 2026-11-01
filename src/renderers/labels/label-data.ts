@@ -117,7 +117,7 @@ function buildRiverLabel(river: River, geometry: boolean): LabelData | undefined
     id: `riverLabel${river.i}`,
     entityId: river.i,
     type: "river",
-    text: river.label?.text ?? MapText.entityName(river.name, "river", river.type),
+    text: river.label?.text ?? MapText.entityName(river.name, "river", river.type, MapText.isLiteral(river, "type")),
     group: river.label?.group || "river",
     anchor,
     pathPoints: customPath ?? defaultPath

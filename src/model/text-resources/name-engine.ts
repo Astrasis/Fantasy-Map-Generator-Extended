@@ -2,6 +2,11 @@ import Alea from "alea";
 import type { Lexicon, WeightedText } from "./schema";
 
 export type RandomSource = () => number;
+export type NameRejection = "empty" | "length" | "characters" | "forbidden" | "duplicate";
+export interface NameAttemptReport {
+  attempts: number;
+  rejected: Partial<Record<NameRejection, number>>;
+}
 export type LegacyGenerator = (base: number, min?: number, max?: number, random?: RandomSource) => string;
 
 export function previewLexicon(base: Lexicon, seed: string, legacy?: LegacyGenerator): string[] {
@@ -38,9 +43,11 @@ export function generateLexiconName(
   base: Lexicon,
   random: RandomSource,
   used: Set<string>,
-  legacy?: LegacyGenerator
+  legacy?: LegacyGenerator,
+  report?: NameAttemptReport
 ): string | undefined {
   for (let attempt = 0; attempt < 80; attempt++) {
+    if (report) report.attempts++;
     const strategy = weighted(base.strategies, item => item.weight, random);
     if (!strategy) return undefined;
     let value = "";
@@ -56,9 +63,21 @@ export function generateLexiconName(
     }
     value = value.normalize("NFC").trim();
     const length = Array.from(value).length;
-    if (length < base.min || length > base.max || /[{}<>\p{Cc}]/u.test(value)) continue;
-    if (base.forbidden.some(fragment => value.includes(fragment))) continue;
-    if (base.unique && used.has(value)) continue;
+    const reason: NameRejection | undefined = !value
+      ? "empty"
+      : length < base.min || length > base.max
+        ? "length"
+        : /[{}<>\p{Cc}]/u.test(value)
+          ? "characters"
+          : base.forbidden.some(fragment => value.includes(fragment))
+            ? "forbidden"
+            : base.unique && used.has(value)
+              ? "duplicate"
+              : undefined;
+    if (reason) {
+      if (report) report.rejected[reason] = (report.rejected[reason] ?? 0) + 1;
+      continue;
+    }
     used.add(value);
     return value;
   }

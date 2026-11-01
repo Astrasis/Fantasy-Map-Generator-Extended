@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEMAND_CATEGORY_LABELS, TRANSPORT_DOMAIN_LABELS } from "@/data/id-labels";
 import english from "@/data/text-resources/en.json";
 import chinese from "@/data/text-resources/zh-CN.json";
+import { Names } from "@/model/society/names-generator";
 import { generateLexiconName, joinName } from "./name-engine";
 import { MapText } from "./resources";
 import { defaultTextSettings, lexiconSchema, parseResourcePack, resourcePackSchema } from "./schema";
@@ -13,6 +14,71 @@ beforeEach(() => {
 });
 
 describe("portable map text resources", () => {
+  it("keeps identical translated choices distinct and preserves literal canonical-looking text", () => {
+    MapText.settings.overrides.zh = { terms: { "river.river": "水道", "river.creek": "水道" }, templates: {} };
+    expect(
+      MapText.choices("river")
+        .filter(item => item.label === "水道")
+        .map(item => item.code)
+    ).toEqual(["River", "Creek"]);
+    const river = { type: "River" };
+    MapText.setLiteral(river, "type", true);
+    const restored = JSON.parse(JSON.stringify(river));
+    expect(MapText.field(restored, "type", "river")).toBe("River");
+    MapText.settings.contentLanguage = "en";
+    expect(MapText.field(restored, "type", "river")).toBe("River");
+  });
+
+  it("validates known template parameters and counts import limits as UTF-8 bytes", () => {
+    expect(() => parseResourcePack(JSON.stringify({ ...english, templates: { "state.full_of": "{typo}" } }))).toThrow(
+      /parameters/
+    );
+    expect(() => parseResourcePack(`"${"汉".repeat(1_700_000)}"`)).toThrow("Resource pack exceeds 5 MB");
+    expect(MapText.format("state.full_of", {})).not.toMatch(/[{}]/);
+    expect([...MapText.missing].some(key => key.startsWith("template:parameters:"))).toBe(true);
+  });
+
+  it("explains overrides and fallback sources using the same resolution as rendering", () => {
+    MapText.settings.overrides.zh = { terms: { "biome.tundra": "冻原" }, templates: {} };
+    const result = MapText.resolve("terms", "biome.tundra");
+    expect(result.source).toBe("override");
+    expect(result.value).toBe(MapText.term("biome.tundra"));
+    expect(result.shadowed.length).toBeGreaterThan(0);
+    expect(MapText.resolve("terms", "biome.tundra", "fr")).toMatchObject({ language: "en", fallback: true });
+  });
+
+  it("keeps an explicit missing lexicon strict, protects old names and diagnoses new failures", () => {
+    const request = { entity: "burg" as const, id: 999999, rule: { lexicon: "missing" } };
+    expect(Names.generate(request)).toBe("未命名（999999）");
+    expect(Names.generate({ ...request, previousName: "手写城" })).toBe("手写城");
+    expect(MapText.namingStatistics.failed).toBe(2);
+    expect(MapText.namingDiagnostics[0]).toMatchObject({ reason: "missing", lexicons: [] });
+    const fallback = Names.generate({ ...request, rule: { ...request.rule, fallback: "language" } });
+    expect(fallback).toMatch(/\p{Script=Han}/u);
+    expect(fallback).not.toMatch(/未命名/);
+    expect(MapText.namingStatistics.fallbacks).toBe(1);
+  });
+
+  it("does not revive disabled name packs or consume global randomness", () => {
+    const random = vi.spyOn(Math, "random");
+    const first = MapText.name({ entity: "burg", id: 17 });
+    expect(first).toBeTruthy();
+    expect(random).not.toHaveBeenCalled();
+    MapText.resetNames();
+    MapText.name({ entity: "river", id: 2 });
+    expect(MapText.name({ entity: "burg", id: 17 })).toBe(first);
+    const counters = { ...MapText.settings.nameCounters };
+    const stats = { ...MapText.namingStatistics };
+    MapText.preview({ entity: "burg", rule: { lexicon: "missing" } });
+    expect(MapText.settings.nameCounters).toEqual(counters);
+    expect(MapText.namingStatistics).toEqual(stats);
+    MapText.resetNames(false);
+    expect(MapText.settings.nameCounters).toEqual(counters);
+    MapText.settings.disabled = MapText.packs().map(pack => pack.id);
+    expect(Names.generate({ entity: "burg", id: 999999 })).toBe("未命名（999999）");
+    random.mockRestore();
+  });
+
   it("validates both complete builtin packs", () => {
     expect(resourcePackSchema.safeParse(chinese).success).toBe(true);
     expect(resourcePackSchema.safeParse(english).success).toBe(true);
@@ -68,7 +134,7 @@ describe("portable map text resources", () => {
   it("changes displayed classifications without changing their canonical codes", () => {
     expect(TRANSPORT_DOMAIN_LABELS.land).toBe("陆地");
     expect(DEMAND_CATEGORY_LABELS.food).toBe("食品");
-    expect(MapText.code("transport.domain", "陆地")).toBe("land");
+    expect(MapText.choices("transport.domain")).toContainEqual({ code: "land", label: "陆地" });
     expect(MapText.label("feature", "")).toBe("");
     MapText.settings.contentLanguage = "en";
     expect(TRANSPORT_DOMAIN_LABELS.land).toBe("land");

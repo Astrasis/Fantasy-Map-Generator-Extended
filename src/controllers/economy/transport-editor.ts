@@ -20,6 +20,7 @@ import {
   renderEditorPagination,
   type TableView
 } from "@/ui/dialog/table";
+import { mountTermChoice } from "@/ui/term-choice";
 import { tip } from "@/ui/tooltips";
 import { t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
@@ -106,7 +107,7 @@ function renderTypesPage(view: TableView<Transport>): void {
     ).join("");
 
     lines += /* html */ `<div class="states" data-id="${type.i}">
-      <div data-col="name"><input class="ttName" value="${escapeHtml(MapText.label("transport", type.name))}" data-tip="${t("Name")}" /></div>
+      <div data-col="name"><input class="ttName" value="${escapeHtml(MapText.field(type, "name", "transport"))}" data-tip="${t("Name")}" /></div>
       <div data-col="speed"><input class="ttSpeed" type="number" min="0" step="0.5" value="${convertSpeed(type.speed)}" ${isStay ? "disabled" : ""}
         data-tip="${isStay ? t("Stay types have no speed") : t("Sustained travel speed in {{unit}}/h", { unit })}" /></div>
       <div data-col="hoursPerDay"><input class="ttHours" type="number" min="1" max="${MAX_HOURS_PER_DAY}" step="1" value="${Transports.resolveHoursPerDay(type)}"
@@ -123,7 +124,10 @@ function renderTypesPage(view: TableView<Transport>): void {
   const on = (selector: string, event: string, handler: EventListener) => {
     body.querySelectorAll<HTMLElement>(selector).forEach(el => void el.addEventListener(event, handler));
   };
-  on(".ttName", "change", onNameChange);
+  body.querySelectorAll<HTMLInputElement>(".ttName").forEach(input => {
+    const type = getLineType(input);
+    if (type) mountTermChoice(input, type, "name", "transport", value => onNameChange(type, value));
+  });
   on(".ttSpeed:not([disabled])", "input", onSpeedInput);
   on(".ttHours", "change", onHoursChange);
   on(".ttDomain", "change", onDomainChange);
@@ -134,16 +138,11 @@ function renderTypesPage(view: TableView<Transport>): void {
 
 const getLineType = (el: HTMLElement): Transport | undefined => Transports.all.find(type => type.i === getRowId(el));
 
-function onNameChange(this: HTMLInputElement): void {
-  const type = getLineType(this);
-  if (!type) return;
-
-  const newName = MapText.code("transport", this.value.trim());
+function onNameChange(type: Transport, newName: string): boolean {
   const isTaken = Transports.all.some(other => other.name === newName && other.i !== type.i);
   if (!newName || isTaken) {
-    this.value = type.name;
     tip(newName ? t("A transport type with that name already exists") : t("Name cannot be empty"), true, "error", 8000);
-    return;
+    return false;
   }
 
   // segments reference the type by name, so keep them pointing at it
@@ -152,6 +151,7 @@ function onNameChange(this: HTMLInputElement): void {
   }
   type.name = newName;
   Options.save();
+  return true;
 }
 
 function onSpeedInput(this: HTMLInputElement): void {
@@ -196,8 +196,8 @@ function addType(): void {
   Options.save();
   typesTable.refresh();
 
-  const input = document.querySelector<HTMLInputElement>(`#transportBody [data-id="${nextId}"] .ttName`);
-  input?.select();
+  const input = document.querySelector<HTMLSelectElement>(`#transportBody [data-id="${nextId}"] .ttName`);
+  input?.focus();
   tip(t("Transport type added — rename it and set the speed, travel hours and domain."), true, "success", 5000);
 }
 

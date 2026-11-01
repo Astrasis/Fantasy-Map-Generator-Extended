@@ -27,6 +27,7 @@ import {
 import type { FillBoxElement } from "@/ui/elements/fill-box";
 import { highlightElement } from "@/ui/map/highlight";
 import { applyDefaultViewboxEvents } from "@/ui/map/viewbox-events";
+import { mountTermChoice } from "@/ui/term-choice";
 import { clearMainTip, tip } from "@/ui/tooltips";
 import { groupByValue } from "@/utils/array-utils";
 import { debounce } from "@/utils/common-utils";
@@ -34,7 +35,7 @@ import { isLand } from "@/utils/height-utils";
 import { sentences, t } from "@/utils/i18n";
 import { ensureEl, findEl, getPointer } from "@/utils/node-utils";
 import { rn, si } from "@/utils/number-utils";
-import { errorText, parseTransform } from "@/utils/string-utils";
+import { errorText, escapeHtml, parseTransform } from "@/utils/string-utils";
 
 const dialogId = "religionsEditor" as const;
 const CSV_COLUMNS = [
@@ -379,7 +380,7 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
         ${getTypeOptions(r.type)}
       </select>
       <input data-tip="${t("Religion form")}" class="religionForm"
-        value="${MapText.label("religion.form", r.form)}" autocorrect="off" spellcheck="false" data-col="form" />
+        value="${escapeHtml(MapText.field(r, "form", "religion.form"))}" autocorrect="off" spellcheck="false" data-col="form" />
       <div data-col="deity">
         <span data-tip="${t("Click to re-generate supreme deity")}" class="icon-arrows-cw pointer"></span>
         <input data-tip="${t("Religion supreme deity")}" class="religionDeity"
@@ -446,8 +447,15 @@ function religionsEditorAddLines(view: TableView<Religion>): void {
     .querySelectorAll("div > select.religionType")
     .forEach(el => void el.addEventListener("change", religionChangeType));
   ensureEl("religionsBody")
-    .querySelectorAll("div > input.religionForm")
-    .forEach(el => void el.addEventListener("input", religionChangeForm));
+    .querySelectorAll<HTMLInputElement>("div > input.religionForm:not(.placeholder)")
+    .forEach(input => {
+      const row = input.closest<HTMLElement>(".states")!;
+      const religion = pack.religions[Number(row.dataset.id)];
+      mountTermChoice(input, religion, "form", "religion.form", value => {
+        Religions.setForm(religion.i, value);
+        row.dataset.form = value;
+      });
+    });
   ensureEl("religionsBody")
     .querySelectorAll("div > input.religionDeity")
     .forEach(el => void el.addEventListener("input", religionChangeDeity));
@@ -606,12 +614,6 @@ function religionChangeType(this: HTMLSelectElement): void {
   const religionId = +(this.parentNode as HTMLElement).dataset.id!;
   (this.parentNode as HTMLElement).dataset.type = this.value;
   Religions.setType(religionId, this.value);
-}
-
-function religionChangeForm(this: HTMLInputElement): void {
-  const religionId = +(this.parentNode as HTMLElement).dataset.id!;
-  (this.parentNode as HTMLElement).dataset.form = this.value;
-  if (this.value.trim()) Religions.setForm(religionId, MapText.code("religion.form", this.value));
 }
 
 function religionChangeDeity(this: HTMLInputElement): void {

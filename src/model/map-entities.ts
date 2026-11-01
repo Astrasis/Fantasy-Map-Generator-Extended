@@ -217,7 +217,7 @@ class EntityLookup {
       collection: { field: "rivers", indexed: false, references: { parent: "river", basin: "river" } },
       name: id => {
         const river = this.byId(pack.rivers, id);
-        return river ? MapText.entityName(river.name, "river", river.type) : "";
+        return river ? MapText.entityName(river.name, "river", river.type, MapText.isLiteral(river, "type")) : "";
       },
       refs: () => this.refsOf("river", pack.rivers, true),
       element: id => `river${id}`,

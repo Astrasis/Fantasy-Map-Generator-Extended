@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Options } from "@/model/options/options-model";
 import { generateMap, living } from "@/model/real-map.testing";
 import { Names } from "@/model/society/names-generator";
+import { Catalog } from "@/utils/i18n";
 import { MapText } from "./resources";
 import { defaultTextSettings, type NameEntity, resourcePackSchema } from "./schema";
 
@@ -9,6 +10,7 @@ beforeEach(() => {
   globalThis.options = Options.getDefaultOptions();
   options.generation.states.limit = 8;
   MapText.resetNames();
+  Catalog.use("en", {});
 });
 
 const names = (): Record<string, string[]> => ({
@@ -27,6 +29,49 @@ const names = (): Record<string, string[]> => ({
 });
 
 describe("map text in real generated worlds", () => {
+  it("names a default-size world without exhausting Chinese lexicons", async () => {
+    await generateMap({ seed: "default-text-capacity", template: "continents", points: 10000 });
+    expect(pack.routes.length).toBeGreaterThan(100);
+    expect(MapText.namingStatistics.failed, JSON.stringify(MapText.namingDiagnostics)).toBe(0);
+    expect([...MapText.missing]).toEqual([]);
+  }, 30000);
+  for (const template of ["continents", "archipelago", "pangea"]) {
+    for (const culture of ["european", "oriental", "highFantasy"]) {
+      for (const language of ["zh-CN", "en"]) {
+        for (const seed of ["matrix-a", "matrix-b"]) {
+          it(`covers ${template}/${culture}/${language}/${seed}`, async () => {
+            options.generation.cultures.set = culture;
+            MapText.settings.naming.language = language;
+            MapText.settings.contentLanguage = language;
+            await generateMap({ seed, template, points: 1500 });
+            expect(living(pack.burgs).length).toBeGreaterThan(5);
+            for (const name of living(pack.burgs).map(burg => burg.name!)) {
+              expect(language === "en" ? /^[a-z -]+$/i.test(name) : /^\p{Script=Han}+$/u.test(name), name).toBe(true);
+            }
+            expect(MapText.namingStatistics.failed).toBe(0);
+            expect([...MapText.missing]).toEqual([]);
+          });
+        }
+      }
+    }
+  }
+  for (const ui of ["en", "zh"])
+    for (const content of ["en", "zh-CN"])
+      for (const naming of ["en", "zh-CN"]) {
+        it(`keeps interface ${ui}, content ${content}, names ${naming} independent`, async () => {
+          await Catalog.load(ui);
+          MapText.settings.contentLanguage = content;
+          MapText.settings.naming.language = naming;
+          await generateMap({ seed: "language-combinations", points: 1500 });
+          expect(Catalog.language).toBe(ui);
+          expect(pack.biomes[10].name).toBe(content === "en" ? "Tundra" : "苔原");
+          expect(
+            living(pack.burgs).every(burg =>
+              naming === "en" ? /^[a-z -]+$/i.test(burg.name!) : /^\p{Script=Han}+$/u.test(burg.name!)
+            )
+          ).toBe(true);
+        });
+      }
   for (const [template, cultureSet] of [
     ["continents", "european"],
     ["archipelago", "oriental"],

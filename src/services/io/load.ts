@@ -388,7 +388,7 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
 
     await resolveVersionConflicts(mapVersion!, data);
 
-    MapText.resetNames();
+    MapText.resetNames(false);
     const namedGroups: [NameEntity, { name?: string; removed?: boolean }[]][] = [
       ["burg", pack.burgs],
       ["state", pack.states],

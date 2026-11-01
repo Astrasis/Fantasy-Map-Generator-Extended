@@ -6,12 +6,12 @@ import type { River } from "@/model/physical/river-generator";
 import { Rivers } from "@/model/physical/river-generator";
 import { Names } from "@/model/society/names-generator";
 import { Tags } from "@/model/tags";
-import { MapText } from "@/model/text-resources/resources";
 import { redrawRiver as redrawRiverShape, setEditedRiver } from "@/renderers/draw-rivers";
 import { Layers } from "@/renderers/layers";
 import { speak } from "@/services/speech";
 import { Dialog } from "@/ui/dialog/dialog";
 import { noteButton } from "@/ui/dialog/dialog-helpers";
+import { mountTermChoice } from "@/ui/term-choice";
 import { clearMainTip, tip } from "@/ui/tooltips";
 import { getSegmentId } from "@/utils/common-utils";
 import { sentences, t } from "@/utils/i18n";
@@ -138,7 +138,6 @@ function renderDialog(): void {
   ensureEl("riverRemove").addEventListener("click", removeRiver);
   ensureEl("riverName").addEventListener("input", changeName);
   ensureEl("riverNameSpeak").addEventListener("click", () => speak(ensureEl<HTMLInputElement>("riverName").value));
-  ensureEl("riverType").addEventListener("input", changeType);
   ensureEl("riverTags").addEventListener("change", changeTags);
   ensureEl("riverNameCulture").addEventListener("click", generateNameCulture);
   ensureEl("riverNameRandom").addEventListener("click", generateNameRandom);
@@ -164,7 +163,10 @@ function updateRiverData(): void {
   const r = getRiver();
 
   ensureEl<HTMLInputElement>("riverName").value = r.name;
-  ensureEl<HTMLInputElement>("riverType").value = MapText.label("river", r.type);
+  mountTermChoice(ensureEl<HTMLInputElement>("riverType"), r, "type", "river", value => {
+    Rivers.setType(r.i, value);
+    Layers.draw("labels");
+  });
   ensureEl<HTMLInputElement>("riverTags").value = Tags.format(r.tags);
   updateLockIcon(r);
 
@@ -304,12 +306,6 @@ function changeName(this: HTMLInputElement): void {
     Rivers.rename(getRiver().i, this.value);
     Layers.draw("labels");
   }
-}
-
-function changeType(this: HTMLInputElement): void {
-  if (!this.value.trim()) return;
-  Rivers.setType(getRiver().i, MapText.code("river", this.value));
-  Layers.draw("labels");
 }
 
 function changeTags(this: HTMLInputElement): void {

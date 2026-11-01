@@ -19,7 +19,8 @@ class NamesGenerator {
   chains: (MarkovChain | null)[] = []; // Markov chains for namebases
 
   fromResources(request: NameRequest): string | undefined {
-    return MapText.name(request, (base, min, max, random) => this.getBase(base, min, max, undefined, random));
+    const name = MapText.name(request, (base, min, max, random) => this.getBase(base, min, max, undefined, random));
+    return name ?? (MapText.allowsLegacy(request) ? undefined : MapText.failureName(request));
   }
 
   generate(request: NameRequest, fallback?: () => string): string {

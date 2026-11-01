@@ -22,6 +22,14 @@ describe("options schema", () => {
     expect(mapSchema.parse(structuredClone(defaults()))).toEqual(defaults());
   });
 
+  it("preserves custom transport names through saved settings", () => {
+    const map = defaults();
+    map.transports[0].name = "walking";
+    map.transports[0].literalFields = ["name"];
+    const parsed = mapSchema.parse(JSON.parse(JSON.stringify(map)));
+    expect(parsed.transports[0]).toEqual(map.transports[0]);
+  });
+
   it("holds the requests generation consumes", () => {
     const { generation } = Options.getDefaultOptions();
     expect(generation.states.limit).toBeTypeOf("number");

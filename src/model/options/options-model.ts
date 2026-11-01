@@ -27,6 +27,7 @@ import { Names } from "@/model/society/names-generator";
 import { MapText } from "@/model/text-resources/resources";
 import { defaultTextSettings } from "@/model/text-resources/schema";
 import { LocalDB } from "@/services/local-db";
+import { TextLibrary } from "@/services/text-resource-library";
 import { t } from "@/utils/i18n";
 import { log } from "@/utils/logger";
 import { notify } from "@/utils/notices";
@@ -52,6 +53,8 @@ const isImperial = () => ["en-US", "en-GB"].includes(locale());
 
 class OptionsModel {
   private saveTimer = 0;
+  private textStoredExternally = false;
+  private textRecoveryPending = false;
   private iconsRestored = false; // no icons are written before the stored ones are read, or they would be lost
   private iconsRevision = 0;
   private savedIcons: { icons: unknown; revision: number } = { icons: null, revision: -1 };
@@ -153,11 +156,22 @@ class OptionsModel {
   persist(): void {
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    const { customIcons, viewOnly, ...map } = options.map; // view-only belongs to the loaded file, not this browser
+    const { customIcons, viewOnly, textResources, ...map } = options.map; // view-only belongs to the loaded file, not this browser
     const { mode, ...app } = options.app; // an edit mode ends with the session
     this.persistIcons(customIcons);
+    if (this.textRecoveryPending || (this.textStoredExternally && !TextLibrary.ready)) return;
+    if (TextLibrary.ready && !TextLibrary.isSaved(textResources)) {
+      void TextLibrary.saveDefaults(textResources).then(saved => {
+        if (saved) this.persist();
+      });
+    }
     try {
-      localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify({ ...options, map, app }));
+      const text = TextLibrary.preferences(textResources);
+      const textResourcesReference = TextLibrary.isSaved(textResources) ? "indexeddb" : undefined;
+      localStorage.setItem(
+        OPTIONS_STORAGE_KEY,
+        JSON.stringify({ ...options, map: { ...map, textResources: text, textResourcesReference }, app })
+      );
     } catch (error) {
       // a full storage keeps the last options; the map file still holds the map's own
       if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
@@ -173,7 +187,10 @@ class OptionsModel {
     const unchanged = icons === this.savedIcons.icons && this.iconsRevision === this.savedIcons.revision;
     if (!this.iconsRestored || unchanged || !LocalDB.isSupported()) return;
     this.savedIcons = { icons, revision: this.iconsRevision };
-    void LocalDB.set(ICONS_STORAGE_KEY, icons);
+    void LocalDB.set(ICONS_STORAGE_KEY, icons).catch(error => {
+      this.savedIcons = { icons: null, revision: -1 };
+      log.error(error);
+    });
   }
 
   /** Boot, after `restore`: adopt the custom icons this browser kept, each checked on its own */
@@ -193,6 +210,28 @@ class OptionsModel {
     }
   }
 
+  async restoreTextResources(): Promise<void> {
+    const settings = await TextLibrary.restore(options.map.textResources, this.textStoredExternally);
+    if (settings) {
+      options.map.textResources = settings;
+      this.persist();
+    } else this.textRecoveryPending = this.textStoredExternally;
+  }
+
+  async retryTextResources(): Promise<void> {
+    if (!TextLibrary.ready) await TextLibrary.restore(options.map.textResources, this.textStoredExternally);
+    if (!TextLibrary.ready) throw new Error(TextLibrary.error);
+    if (!this.textRecoveryPending) {
+      await TextLibrary.saveDefaults(options.map.textResources);
+      this.persist();
+    }
+  }
+
+  acceptTextResources(): void {
+    this.textRecoveryPending = false;
+    this.persist();
+  }
+
   /** Throw this browser's options away and start from the defaults: a reset, never a repair */
   reset(): void {
     options = this.getDefaultOptions();
@@ -202,7 +241,15 @@ class OptionsModel {
   /** Boot: adopt what this browser kept from the last session, validated and repaired */
   restore(): void {
     this.iconsRestored = false; // until `restoreIcons` reads them again
+    this.textRecoveryPending = false;
     const stored = readStoredOptions();
+    this.textStoredExternally =
+      typeof stored.map === "object" &&
+      stored.map !== null &&
+      Reflect.get(stored.map, "textResourcesReference") === "indexeddb";
+    if (typeof stored.map === "object" && stored.map !== null)
+      Reflect.deleteProperty(stored.map, "textResourcesReference");
+    TextLibrary.pause();
 
     const source = deepMerge(this.getDefaultOptions(), adoptLegacyOptions() ?? {});
     deepMerge(source, stored);

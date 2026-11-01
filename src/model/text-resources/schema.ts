@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { templateProblem } from "./template-contracts";
 
 export const ENTITY_TYPES = [
   "burg",
@@ -34,6 +35,12 @@ const text = z
   .min(1)
   .max(1000)
   .refine(value => !/[<>\p{Cc}]/u.test(value), "Plain text is required");
+const templates = z.record(id, text).superRefine((values, ctx) => {
+  for (const [key, value] of Object.entries(values)) {
+    const problem = templateProblem(key, value);
+    if (problem) ctx.addIssue({ code: "custom", path: [key], message: problem });
+  }
+});
 const weight = z.number().finite().min(0).max(100000);
 const entry = z.object({ text, weight: weight.default(1) });
 const entries = z.array(z.union([text, entry])).max(20000);
@@ -93,7 +100,7 @@ export const resourcePackSchema = z
     priority: z.number().int().min(-1000).max(1000).default(0),
     enabled: z.boolean().default(true),
     terms: z.record(id, text).default({}),
-    templates: z.record(id, text).default({}),
+    templates: templates.default({}),
     lexicons: z.array(lexiconSchema).max(1000).default([])
   })
   .superRefine((pack, ctx) => {
@@ -107,7 +114,8 @@ export type WeightedText = string | { text: string; weight: number };
 export const namingRuleSchema = z.object({
   language: language.optional(),
   style: z.string().max(80).optional(),
-  lexicon: id.optional()
+  lexicon: id.optional(),
+  fallback: z.enum(["none", "language", "legacy"]).optional()
 });
 export type NamingRule = z.infer<typeof namingRuleSchema>;
 
@@ -115,12 +123,13 @@ export const textSettingsSchema = z.object({
   version: z.literal(1).default(1),
   contentLanguage: language.default("en"),
   naming: namingRuleSchema.default({ language: "legacy" }),
+  nameCounters: z.record(z.string().max(160), z.number().int().nonnegative()).default({}),
   entityRules: z.record(z.string().max(120), namingRuleSchema).default({}),
   cultureRules: z.record(z.string().max(120), namingRuleSchema).default({}),
   disabled: z.array(id).default([]),
   packs: z.array(resourcePackSchema).max(100).default([]),
   overrides: z
-    .record(language, z.object({ terms: z.record(id, text).default({}), templates: z.record(id, text).default({}) }))
+    .record(language, z.object({ terms: z.record(id, text).default({}), templates: templates.default({}) }))
     .default({})
 });
 export type TextSettings = z.infer<typeof textSettingsSchema>;
@@ -133,7 +142,7 @@ export function defaultTextSettings(language = "en"): TextSettings {
 }
 
 export function parseResourcePack(source: string): ResourcePack {
-  if (source.length > 5_000_000) throw new Error("Resource pack exceeds 5 MB");
+  if (new TextEncoder().encode(source).byteLength > 5_000_000) throw new Error("Resource pack exceeds 5 MB");
   const data: unknown = JSON.parse(source);
   return resourcePackSchema.parse(data);
 }

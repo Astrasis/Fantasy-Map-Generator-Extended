@@ -1,6 +1,7 @@
 import { Options } from "@/model/options/options-model";
 import { Names } from "@/model/society/names-generator";
-import { MapText } from "@/model/text-resources/resources";
+import { TextResourceDraft } from "@/model/text-resources/draft";
+import { MapText as LiveText, TextResourceManager } from "@/model/text-resources/resources";
 import {
   ENTITY_TYPES,
   type Lexicon,
@@ -13,25 +14,209 @@ import {
   type WeightedText
 } from "@/model/text-resources/schema";
 import { Layers } from "@/renderers/layers";
+import { TextLibrary } from "@/services/text-resource-library";
 import { Dialog } from "@/ui/dialog/dialog";
 import { downloadFile } from "@/utils/file-utils";
 import { t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
+import { escapeHtml } from "@/utils/string-utils";
 
 const ID = "textResourcesEditor";
 let selected = "builtin.zh-CN";
 let error: HTMLElement;
 let body: HTMLElement;
+let status: HTMLElement;
+let draft: TextResourceDraft;
+let MapText: TextResourceManager;
+let mapIdentity: object;
+let rawDirty = false;
+const raw = new Map<string, { value: string; checked: boolean }>();
+const pending = new Map<string, () => void>();
+const extraRows = new Map<string, { pools: number; strategies: number }>();
+const expanded = new Map<string, boolean>();
+const scrollPositions = new Map<string, number>();
+
+function clearForms(): void {
+  raw.clear();
+  pending.clear();
+  extraRows.clear();
+  rawDirty = false;
+}
+function livePack(id: string): ResourcePack {
+  return MapText.packs().find(pack => pack.id === id)!;
+}
+function updateStatus(): void {
+  if (!status) return;
+  status.textContent =
+    rawDirty || draft.dirty
+      ? t("Unapplied changes")
+      : TextLibrary.isSaved(draft.value)
+        ? t("Saved in this browser")
+        : t("Applied to map; not saved in this browser");
+  if (TextLibrary.error) status.textContent += `: ${TextLibrary.error}`;
+}
+function rememberControl(
+  element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  parent: HTMLElement,
+  label: string
+): void {
+  const scope = parent.closest<HTMLElement>("[data-form]");
+  if (!scope) return;
+  const index = [...scope.querySelectorAll<HTMLElement>("[data-field]")].filter(
+    item => item.dataset.field === label
+  ).length;
+  element.dataset.field = label;
+  const key = `${scope.dataset.form}/${label}/${index}`;
+  const value = raw.get(key);
+  if (value) {
+    element.dataset.restoreValue = value.value;
+    element.value = value.value;
+    if (element instanceof HTMLInputElement) element.checked = value.checked;
+  }
+  const remember = () => {
+    raw.set(key, { value: element.value, checked: element instanceof HTMLInputElement && element.checked });
+    if (element.dataset.view !== "true") rawDirty = true;
+    updateStatus();
+  };
+  element.addEventListener("input", remember);
+  element.addEventListener("change", remember);
+}
+function flush(): void {
+  const before = structuredClone(draft.value);
+  try {
+    for (const read of pending.values()) read();
+    draft.checkpoint();
+    rawDirty = false;
+    extraRows.clear();
+  } catch (error) {
+    draft.value = before;
+    throw error;
+  }
+}
+function forget(prefix: string): void {
+  for (const key of raw.keys())
+    if (key === prefix || key.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)) raw.delete(key);
+  for (const key of pending.keys())
+    if (key === prefix || key.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)) pending.delete(key);
+}
+function ruleReferences(ids: string[]): string[] {
+  const rules = {
+    default: MapText.settings.naming,
+    ...MapText.settings.entityRules,
+    ...Object.fromEntries(
+      Object.entries(MapText.settings.cultureRules).map(([key, value]) => [`culture:${key}`, value])
+    )
+  };
+  return Object.entries(rules)
+    .filter(([, rule]) => rule.lexicon && ids.includes(rule.lexicon))
+    .map(([key]) => key);
+}
+function confirmReferences(ids: string[], action: () => void): void {
+  const references = ruleReferences(ids);
+  if (!references.length) {
+    action();
+    return;
+  }
+  Dialog.confirm({
+    title: t("Referenced lexicon"),
+    message: escapeHtml(t("These rules reference this lexicon: {{rules}}", { rules: references.join(", ") })),
+    onConfirm: action
+  });
+}
+function confirmReplacement(
+  previous: ResourcePack | undefined,
+  next: ResourcePack,
+  replace: () => void | Promise<void>
+): void {
+  if (!previous || JSON.stringify(previous) === JSON.stringify(next)) {
+    void attempt(replace);
+    return;
+  }
+  const lines = [t("Replace resource pack {{name}}?", { name: previous.name })];
+  for (const [section, label] of [
+    ["terms", t("Fixed terms")],
+    ["templates", t("Text templates")],
+    ["lexicons", t("Lexicon")]
+  ] as const) {
+    const a =
+      section === "lexicons" ? Object.fromEntries(previous.lexicons.map(base => [base.id, base])) : previous[section];
+    const b = section === "lexicons" ? Object.fromEntries(next.lexicons.map(base => [base.id, base])) : next[section];
+    const added = Object.keys(b).filter(id => !(id in a)).length;
+    const removed = Object.keys(a).filter(id => !(id in b)).length;
+    const changed = Object.keys(b).filter(id => id in a && JSON.stringify(a[id]) !== JSON.stringify(b[id])).length;
+    lines.push(
+      t("{{section}}: {{added}} added, {{changed}} changed, {{removed}} removed", {
+        section: label,
+        added,
+        changed,
+        removed
+      })
+    );
+  }
+  lines.push(t("Pack settings and generation rules will also be replaced."));
+  const references = ruleReferences(
+    previous.lexicons.filter(base => !next.lexicons.some(item => item.id === base.id)).map(base => base.id)
+  );
+  if (references.length)
+    lines.push(t("These rules reference this lexicon: {{rules}}", { rules: references.join(", ") }));
+  Dialog.confirm({
+    title: t("Replace resource pack"),
+    message: lines.map(escapeHtml).join("<br>"),
+    onConfirm: () => {
+      void attempt(replace);
+    }
+  });
+}
+function importIntoDraft(resource: ResourcePack): void {
+  flush();
+  confirmReplacement(
+    MapText.packs().find(pack => pack.id === resource.id),
+    resource,
+    () => {
+      forget(resource.id);
+      MapText.install(resource);
+      selected = resource.id;
+      draft.checkpoint();
+      render();
+    }
+  );
+}
+async function apply(): Promise<void> {
+  flush();
+  draft.value.nameCounters = LiveText.settings.nameCounters;
+  options.map.textResources = draft.markApplied();
+  LiveText.refresh([pack, options.map.lore]);
+  Layers.drawAll();
+  Options.acceptTextResources();
+  updateStatus();
+  try {
+    await TextLibrary.saveDefaults(options.map.textResources);
+    Options.persist();
+  } finally {
+    updateStatus();
+  }
+}
 
 function open(): void {
   if (options.app.mode) return;
+  if (mapIdentity !== options.map) {
+    draft = new TextResourceDraft(LiveText.settings);
+    MapText = new TextResourceManager(() => draft.value);
+    mapIdentity = options.map;
+    clearForms();
+  }
   Dialog.destroy(ID);
   body = node("div", ensureEl("dialogs"));
   body.id = ID;
   body.className = "dialog stable textual";
-  body.style.cssText = "max-height:75vh;overflow:auto;min-width:28em;padding:.5em";
+  body.style.cssText = "overflow:auto;min-width:0;padding:.5em";
   render();
-  Dialog.open(ID, { title: t("Map text resources"), width: "58em", resizable: true });
+  Dialog.open(ID, {
+    title: t("Map text resources"),
+    width: "58em",
+    maxHeight: window.innerHeight - 32,
+    resizable: true
+  });
 }
 
 function node<K extends keyof HTMLElementTagNameMap>(
@@ -80,6 +265,7 @@ function field(
     element.rows = 4;
     element.spellcheck = false;
   }
+  rememberControl(element, wrapper, label);
   return element;
 }
 
@@ -92,27 +278,62 @@ function select(parent: HTMLElement, label: string, values: [string, string][], 
     element.add(new Option(name, id));
   });
   element.value = value;
+  rememberControl(element, wrapper, label);
   return element;
 }
 
 function section(parent: HTMLElement, title: string, expanded = false): HTMLElement {
   const details = node("details", parent);
-  details.open = expanded;
+  details.open = sectionState(title, expanded);
+  details.addEventListener("toggle", () => {
+    rememberSection(title, details.open);
+  });
   node("summary", details, title);
   return node("div", details);
 }
 
+const sectionState = (title: string, fallback: boolean) => expanded.get(`${selected}/${title}`) ?? fallback;
+const rememberSection = (title: string, value: boolean) => {
+  expanded.set(`${selected}/${title}`, value);
+};
+
 function changed(): void {
-  Options.save();
-  MapText.refresh([pack, options.map.lore]);
-  Layers.drawAll();
+  flush();
+  updateStatus();
 }
 
 function render(): void {
+  const scroll = body.scrollTop;
   body.replaceChildren();
+  queueMicrotask(() => {
+    body.scrollTop = scroll;
+  });
   error = node("p", body);
   error.setAttribute("role", "alert");
   error.style.cssText = "color:var(--danger,#a22);white-space:pre-wrap";
+  status = node("p", body);
+  status.setAttribute("role", "status");
+  updateStatus();
+  const actions = node("div", body);
+  button(actions, t("Apply changes to map"), apply);
+  button(actions, t("Undo draft"), () => {
+    if (rawDirty) flush();
+    draft.undo();
+    clearForms();
+    render();
+  });
+  button(actions, t("Redo draft"), () => {
+    draft.redo();
+    clearForms();
+    render();
+  }).disabled = !draft.canRedo;
+  button(actions, t("Discard draft"), () => {
+    draft = new TextResourceDraft(LiveText.settings);
+    clearForms();
+    render();
+  });
+  node("p", actions, t("Edits stay in this draft until applied. Closing this window keeps the draft for this map."));
+  renderLibrary();
   const languages: [string, string][] = [
     ...new Set(["en", "zh-CN", ...MapText.packs().map(pack => pack.language)])
   ].map(language => [language, language === "zh-CN" ? "简体中文" : language === "en" ? "English" : language]);
@@ -137,7 +358,33 @@ function render(): void {
   );
   naming.addEventListener("change", () => {
     MapText.settings.naming = { language: naming.value };
-    Options.save();
+    changed();
+    render();
+  });
+  const styleNames: Record<string, string> = {
+    classical: t("Classical Chinese"),
+    jiangnan: t("Jiangnan waterways"),
+    frontier: t("Northern frontier"),
+    woodland: t("Woodland mountains")
+  };
+  const styles = select(
+    preferences,
+    t("Naming style"),
+    [
+      ["", t("All styles")],
+      ...[
+        ...new Set(
+          MapText.lexicons()
+            .filter(base => base.language === naming.value)
+            .map(base => base.style)
+        )
+      ].map(style => [style, styleNames[style] ?? style] as [string, string])
+    ],
+    MapText.settings.naming.style ?? ""
+  );
+  styles.addEventListener("change", () => {
+    MapText.settings.naming.style = styles.value || undefined;
+    changed();
   });
   renderRuleEditor(preferences, languages);
 
@@ -164,7 +411,7 @@ function render(): void {
     });
     MapText.install(pack);
     selected = pack.id;
-    Options.save();
+    changed();
     render();
   });
   const upload = node("input", controls);
@@ -181,10 +428,8 @@ function render(): void {
       if (file.size > 5_000_000) throw new Error(t("Resource pack exceeds 5 MB"));
       const source = await file.text();
       const imported = source.trim().startsWith("{") ? parseResourcePack(source) : importLegacy(source);
-      MapText.install(imported);
-      selected = imported.id;
-      changed();
-      render();
+      upload.value = "";
+      importIntoDraft(imported);
     });
   });
   const source = MapText.packs().find(pack => pack.id === selected);
@@ -192,15 +437,66 @@ function render(): void {
   const diagnostics = section(body, t("Resource diagnostics"));
   button(diagnostics, t("Check resources"), () => {
     const english = MapText.packs().find(pack => pack.language === "en");
-    for (const id of Object.keys(english?.terms ?? {})) MapText.term(id);
-    for (const id of Object.keys(english?.templates ?? {})) MapText.format(id);
-    const messages = [...MapText.missing];
+    const messages: string[] = [];
+    for (const section of ["terms", "templates"] as const)
+      for (const id of Object.keys(english?.[section] ?? {})) {
+        const result = MapText.resolve(section, id);
+        if (result.fallback || result.value === undefined) messages.push(`${section}:${id}`);
+      }
     node("pre", diagnostics, messages.length ? messages.join("\n") : t("No missing resources"));
+    node(
+      "pre",
+      diagnostics,
+      JSON.stringify({ ...LiveText.namingStatistics, details: LiveText.namingDiagnostics }, null, 2)
+    );
   });
+}
+
+function renderLibrary(): void {
+  const container = section(body, t("Local resource library"));
+  node("p", container, t("Installed packs are separate from this map. Importing a map does not install its packs."));
+  button(container, t("Retry storage"), async () => {
+    await Options.retryTextResources();
+    render();
+  });
+  button(container, t("Restore saved text settings"), () => {
+    const saved = TextLibrary.defaults();
+    if (!saved) throw new Error(TextLibrary.error || t("Resource library is unavailable"));
+    flush();
+    draft.value = saved;
+    draft.checkpoint();
+    clearForms();
+    render();
+  });
+  button(container, t("Save selected pack to library"), () => {
+    flush();
+    const resource = livePack(selected);
+    confirmReplacement(
+      TextLibrary.packs().find(pack => pack.id === resource.id),
+      resource,
+      async () => {
+        await TextLibrary.install(resource);
+        render();
+      }
+    );
+  });
+  for (const resource of TextLibrary.packs()) {
+    const row = node("div", container);
+    node("span", row, `${resource.name} (${resource.language}) `);
+    button(row, t("Use in this map"), () => importIntoDraft(resource));
+    button(row, t("Remove from library"), async () => {
+      await TextLibrary.remove(resource.id);
+      render();
+    });
+    button(row, t("Export local pack"), () => {
+      downloadFile(JSON.stringify(resource, null, 2), `${resource.id}.json`, "application/json;charset=utf-8");
+    });
+  }
 }
 
 function renderRuleEditor(parent: HTMLElement, languages: [string, string][]): void {
   const container = section(parent, t("Naming overrides"));
+  container.dataset.form = "@rules";
   node(
     "p",
     container,
@@ -235,6 +531,17 @@ function renderRuleEditor(parent: HTMLElement, languages: [string, string][]): v
     ""
   );
   const style = field(container, t("Naming style"), "");
+  const fallback = select(
+    container,
+    t("Naming fallback"),
+    [
+      ["", t("Automatic")],
+      ["none", t("Strict selected lexicon")],
+      ["language", t("Same language")],
+      ["legacy", t("Original algorithm")]
+    ],
+    ""
+  );
   const key = () =>
     kind.value === "culture" ? id.value.trim() : `${entity.value}${id.value.trim() ? `:${id.value.trim()}` : ""}`;
   const rules = () => (kind.value === "culture" ? MapText.settings.cultureRules : MapText.settings.entityRules);
@@ -243,6 +550,7 @@ function renderRuleEditor(parent: HTMLElement, languages: [string, string][]): v
     language.value = rule.language ?? "";
     lexicon.value = rule.lexicon ?? "";
     style.value = rule.style ?? "";
+    fallback.value = rule.fallback ?? "";
   });
   button(container, t("Save rule"), () => {
     if (kind.value === "culture" && !id.value.trim()) throw new Error(t("A culture ID is required"));
@@ -250,23 +558,25 @@ function renderRuleEditor(parent: HTMLElement, languages: [string, string][]): v
     if (language.value) rule.language = language.value;
     if (lexicon.value) rule.lexicon = lexicon.value;
     if (style.value.trim()) rule.style = style.value.trim();
+    if (fallback.value) rule.fallback = fallback.value as NamingRule["fallback"];
     rules()[key()] = rule;
-    Options.save();
+    changed();
   });
   button(container, t("Remove rule"), () => {
     delete rules()[key()];
-    Options.save();
+    changed();
   });
 }
 
 function renderPack(source: ResourcePack): void {
   const container = section(body, t("Resource pack settings"), true);
+  container.dataset.form = `${source.id}/settings`;
   const enabled = !MapText.settings.disabled.includes(source.id) && source.enabled;
   button(container, enabled ? t("Disable") : t("Enable"), () => {
     if (enabled) MapText.settings.disabled.push(source.id);
     else {
       MapText.settings.disabled = MapText.settings.disabled.filter(id => id !== source.id);
-      MapText.install({ ...source, enabled: true });
+      MapText.install({ ...livePack(source.id), enabled: true });
     }
     changed();
     render();
@@ -283,20 +593,40 @@ function renderPack(source: ResourcePack): void {
     });
     MapText.install(copy);
     selected = copy.id;
-    Options.save();
+    changed();
     render();
   });
   button(container, t("Remove custom pack or restore built-in"), () => {
-    MapText.settings.packs = MapText.settings.packs.filter(pack => pack.id !== source.id);
-    MapText.settings.disabled = MapText.settings.disabled.filter(id => id !== source.id);
-    changed();
-    render();
+    confirmReferences(
+      source.lexicons.map(base => base.id),
+      () => {
+        forget(`${source.id}/`);
+        MapText.settings.packs = MapText.settings.packs.filter(pack => pack.id !== source.id);
+        MapText.settings.disabled = MapText.settings.disabled.filter(id => id !== source.id);
+        changed();
+        render();
+      }
+    );
   });
   const name = field(container, t("Name"), source.name);
   const language = field(container, t("Language"), source.language);
   const priority = field(container, t("Priority"), source.priority);
+  pending.set(`${source.id}/settings`, () => {
+    const current = livePack(source.id);
+    if (
+      current.name !== name.value ||
+      current.language !== language.value ||
+      current.priority !== Number(priority.value)
+    )
+      MapText.install({ ...current, name: name.value, language: language.value, priority: Number(priority.value) });
+  });
   button(container, t("Save pack settings"), () => {
-    MapText.install({ ...source, name: name.value, language: language.value, priority: Number(priority.value) });
+    MapText.install({
+      ...livePack(source.id),
+      name: name.value,
+      language: language.value,
+      priority: Number(priority.value)
+    });
     changed();
     render();
   });
@@ -307,25 +637,48 @@ function renderPack(source: ResourcePack): void {
 
 function renderDictionary(source: ResourcePack, type: "terms" | "templates", label: string): void {
   const container = section(body, `${label} (${Object.keys(source[type]).length})`);
+  container.dataset.form = `${source.id}/${type}/search`;
   const search = field(container, t("Search"), "");
+  search.dataset.view = "true";
   const list = node("div", container);
   list.style.cssText = "max-height:24em;overflow:auto";
+  const scrollKey = `${source.id}/${type}`;
+  list.addEventListener("scroll", () => {
+    scrollPositions.set(scrollKey, list.scrollTop);
+  });
   const renderEntries = () => {
     list.replaceChildren();
     for (const [key, value] of Object.entries(source[type]).filter(([key, value]) =>
       `${key} ${value}`.toLowerCase().includes(search.value.toLowerCase())
     )) {
       const row = node("div", list);
+      const formKey = `${source.id}/${type}/${key}`;
+      row.dataset.form = formKey;
       const input = field(row, key, value, type === "templates");
+      pending.set(formKey, () => {
+        const current = livePack(source.id);
+        if (current[type][key] !== input.value)
+          MapText.install({ ...current, [type]: { ...current[type], [key]: input.value } });
+      });
+      const resolved = MapText.resolve(type, key);
+      node(
+        "small",
+        row,
+        t("Resolved from {{source}}; overridden sources: {{shadowed}}", {
+          source: resolved.packId ?? resolved.source,
+          shadowed: resolved.shadowed.join(", ") || "—"
+        })
+      );
       button(row, t("Save"), () => {
-        MapText.install({ ...source, [type]: { ...source[type], [key]: input.value } });
+        MapText.install({ ...livePack(source.id), [type]: { ...livePack(source.id)[type], [key]: input.value } });
         changed();
         render();
       });
       button(row, t("Remove"), () => {
-        const entries = { ...source[type] };
+        const entries = { ...livePack(source.id)[type] };
         delete entries[key];
-        MapText.install({ ...source, [type]: entries });
+        forget(formKey);
+        MapText.install({ ...livePack(source.id), [type]: entries });
         changed();
         render();
       });
@@ -333,10 +686,11 @@ function renderDictionary(source: ResourcePack, type: "terms" | "templates", lab
   };
   search.addEventListener("input", renderEntries);
   renderEntries();
+  list.scrollTop = scrollPositions.get(scrollKey) ?? 0;
   const id = field(container, t("Semantic ID"), "");
   const value = field(container, t("Translation or template"), "", true);
   button(container, t("Add entry"), () => {
-    MapText.install({ ...source, [type]: { ...source[type], [id.value]: value.value } });
+    MapText.install({ ...livePack(source.id), [type]: { ...livePack(source.id)[type], [id.value]: value.value } });
     changed();
     render();
   });
@@ -344,6 +698,7 @@ function renderDictionary(source: ResourcePack, type: "terms" | "templates", lab
 
 function renderLexicons(source: ResourcePack): void {
   const container = section(body, t("Name lexicons"), true);
+  container.dataset.form = `${source.id}/filter`;
   const language = field(container, t("Filter by language or style"), "");
   const type = select(
     container,
@@ -352,8 +707,10 @@ function renderLexicons(source: ResourcePack): void {
     ""
   );
   const picker = select(container, t("Lexicon"), [], "");
+  for (const control of [language, type, picker]) control.dataset.view = "true";
   const editor = node("div", container);
   const refresh = () => {
+    const previous = picker.value || picker.dataset.restoreValue;
     picker.replaceChildren();
     source.lexicons
       .filter(
@@ -364,17 +721,24 @@ function renderLexicons(source: ResourcePack): void {
       .forEach(base => {
         picker.add(new Option(base.name, base.id));
       });
+    if (previous && [...picker.options].some(option => option.value === previous)) picker.value = previous;
     show();
   };
   const save = (base: Lexicon) => {
-    MapText.install({ ...source, lexicons: [...source.lexicons.filter(item => item.id !== base.id), base] });
-    Options.save();
+    MapText.install({
+      ...livePack(source.id),
+      lexicons: [...livePack(source.id).lexicons.filter(item => item.id !== base.id), base]
+    });
+    changed();
     render();
   };
   const show = () => {
     editor.replaceChildren();
     const base = source.lexicons.find(base => base.id === picker.value);
-    if (base) renderLexicon(editor, base, save);
+    if (base) {
+      editor.dataset.form = `${source.id}/lexicon/${base.id}`;
+      renderLexicon(editor, base, save, source.id);
+    }
   };
   picker.addEventListener("change", show);
   language.addEventListener("input", refresh);
@@ -397,14 +761,23 @@ function renderLexicons(source: ResourcePack): void {
       save({ ...structuredClone(base), id: `user.${crypto.randomUUID()}`, name: `${base.name} (${t("Copy")})` });
   });
   button(container, t("Delete lexicon"), () => {
-    MapText.install({ ...source, lexicons: source.lexicons.filter(base => base.id !== picker.value) });
-    Options.save();
-    render();
+    confirmReferences([picker.value], () => {
+      forget(`${source.id}/lexicon/${picker.value}`);
+      MapText.install({
+        ...livePack(source.id),
+        lexicons: livePack(source.id).lexicons.filter(base => base.id !== picker.value)
+      });
+      changed();
+      render();
+    });
   });
   refresh();
 }
 
-function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexicon) => void): void {
+function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexicon) => void, packId: string): void {
+  const formKey = parent.dataset.form!;
+  const extra = extraRows.get(formKey) ?? { pools: 0, strategies: 0 };
+  extraRows.set(formKey, extra);
   const base = structuredClone(source);
   const name = field(parent, t("Name"), base.name);
   const language = field(parent, t("Language"), base.language);
@@ -441,6 +814,7 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     input.checked = base.entities.includes(type);
     input.value = type;
     label.prepend(input);
+    rememberControl(input, label, `entity:${type}`);
     return input;
   });
   node("p", parent, t("One entry per line. Append | weight to assign a weight. Full names are never split."));
@@ -452,8 +826,13 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     key: field(tokens, t("Pool ID"), key),
     values: field(tokens, t("Entries"), writeEntries(values), true)
   }));
-  button(tokens, t("Add pool"), () => {
+  const addPool = () => {
     pools.push({ key: field(tokens, t("Pool ID"), ""), values: field(tokens, t("Entries"), "", true) });
+  };
+  for (let i = 0; i < extra.pools; i++) addPool();
+  button(tokens, t("Add pool"), () => {
+    addPool();
+    extra.pools++;
   });
   const strategies = section(parent, t("Generation strategies"), true);
   const strategyFields: {
@@ -481,8 +860,10 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     strategyFields.push({ kind, weight, templates, legacy });
   };
   base.strategies.forEach(addStrategy);
+  for (let i = 0; i < extra.strategies; i++) addStrategy({ kind: "sample", weight: 1 });
   button(strategies, t("Add strategy"), () => {
     addStrategy({ kind: "sample", weight: 1 });
+    extra.strategies++;
   });
   const read = (): Lexicon =>
     lexiconSchema.parse({
@@ -502,16 +883,25 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
       tokens: Object.fromEntries(
         pools.filter(pool => pool.key.value.trim()).map(pool => [pool.key.value.trim(), readEntries(pool.values.value)])
       ),
-      strategies: strategyFields
-        .filter(strategy => Number(strategy.weight.value) > 0)
-        .map(strategy => ({
-          kind: strategy.kind.value,
-          weight: Number(strategy.weight.value),
-          templates: readEntries(strategy.templates.value),
-          base: Number(strategy.legacy.value)
-        }))
+      strategies: strategyFields.map(strategy => ({
+        kind: strategy.kind.value,
+        weight: Number(strategy.weight.value),
+        ...(strategy.kind.value === "legacy"
+          ? { base: Number(strategy.legacy.value) }
+          : strategy.kind.value === "sample"
+            ? {}
+            : { templates: readEntries(strategy.templates.value) })
+      }))
     });
+  pending.set(formKey, () => {
+    const current = livePack(packId);
+    const value = read();
+    const stored = current.lexicons.find(base => base.id === source.id);
+    if (JSON.stringify(stored) !== JSON.stringify(value))
+      MapText.install({ ...current, lexicons: [...current.lexicons.filter(base => base.id !== value.id), value] });
+  });
   const seed = field(parent, t("Preview seed"), "preview");
+  seed.dataset.view = "true";
   const preview = node("p", parent);
   button(parent, t("Preview names"), async () => {
     const { previewLexicon } = await import("@/model/text-resources/name-engine");

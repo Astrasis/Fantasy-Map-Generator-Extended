@@ -87,7 +87,8 @@ const transport = z.strictObject({
   speed: nonNegative,
   domain: z.enum(TRANSPORT_DOMAINS),
   hoursPerDay: positive.max(24).optional(),
-  icon: z.string().optional()
+  icon: z.string().optional(),
+  literalFields: z.array(z.string()).max(10).optional()
 });
 
 export const customIcon = z.strictObject({
