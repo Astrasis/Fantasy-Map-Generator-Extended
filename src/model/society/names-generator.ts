@@ -14,13 +14,22 @@ type MarkovChain = string[][] & Record<string, string[]>;
 
 const SYLLABIC = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+type ResourceNameResult = { kind: "generated" | "preserved" | "placeholder"; name: string } | { kind: "legacy" };
+
 class NamesGenerator {
   nameBases: NameBase[] = this.getNameBases();
   chains: (MarkovChain | null)[] = []; // Markov chains for namebases
 
-  fromResources(request: NameRequest): string | undefined {
+  resolveResourceName(request: NameRequest): ResourceNameResult {
     const name = MapText.name(request, (base, min, max, random) => this.getBase(base, min, max, undefined, random));
-    return name ?? (MapText.allowsLegacy(request) ? undefined : MapText.failureName(request));
+    if (name !== undefined) return { kind: "generated", name };
+    if (MapText.allowsLegacy(request)) return { kind: "legacy" };
+    return { kind: MapText.existingName(request) ? "preserved" : "placeholder", name: MapText.failureName(request) };
+  }
+
+  fromResources(request: NameRequest): string | undefined {
+    const result = this.resolveResourceName(request);
+    return result.kind === "legacy" ? undefined : result.name;
   }
 
   generate(request: NameRequest, fallback?: () => string): string {
@@ -295,8 +304,8 @@ class NamesGenerator {
   }
 
   // generate name for the map
-  getMapName(): string {
-    const generated = this.fromResources({ entity: "map" });
+  getMapName(previousName?: string): string {
+    const generated = this.fromResources({ entity: "map", previousName });
     if (generated) return generated;
     const base = P(0.7) ? 2 : P(0.5) ? rand(0, 6) : rand(0, 31);
     if (!this.nameBases[base]) {
@@ -315,8 +324,10 @@ class NamesGenerator {
   }
 
   /** The calendar era: a name base plus "Era", weighted to the base most eras are built on */
-  getEra(): string {
-    const name = this.generate({ entity: "era" }, () => this.getBaseShort(P(0.7) ? 1 : rand(this.nameBases.length)));
+  getEra(previousEra?: string): string {
+    const result = this.resolveResourceName({ entity: "era", previousName: previousEra });
+    if (result.kind === "preserved") return result.name;
+    const name = result.kind === "legacy" ? this.getBaseShort(P(0.7) ? 1 : rand(this.nameBases.length)) : result.name;
     return MapText.format("calendar.era", { name });
   }
 

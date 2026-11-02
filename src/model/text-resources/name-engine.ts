@@ -41,13 +41,18 @@ export function joinName(proper: string, generic: string, suffixes: readonly str
     : `${proper} ${generic}`;
 }
 
-function rejection(base: Lexicon, value: string, used: Set<string>): NameRejection | undefined {
+function rejection(
+  base: Lexicon,
+  value: string,
+  used: Set<string>,
+  uniqueKey: (value: string) => string
+): NameRejection | undefined {
   const length = Array.from(value).length;
   if (!value) return "empty";
   if (length < base.min || length > base.max) return "length";
   if (/[{}<>\p{Cc}]/u.test(value)) return "characters";
   if (base.forbidden.some(fragment => value.includes(fragment))) return "forbidden";
-  if (base.unique && used.has(value)) return "duplicate";
+  if (base.unique && used.has(uniqueKey(value).normalize("NFC").trim())) return "duplicate";
   return undefined;
 }
 
@@ -56,7 +61,8 @@ export function generateLexiconName(
   random: RandomSource,
   used: Set<string>,
   legacy?: LegacyGenerator,
-  report?: NameAttemptReport
+  report?: NameAttemptReport,
+  uniqueKey: (value: string) => string = value => value
 ): string | undefined {
   const strategies = base.strategies.filter(strategy => strategy.weight > 0);
   const samples: { text: string; weight: number }[] = [];
@@ -65,7 +71,7 @@ export function generateLexiconName(
       const weight = typeof sample === "string" ? 1 : sample.weight;
       if (!weight) continue;
       const text = (typeof sample === "string" ? sample : sample.text).normalize("NFC").trim();
-      const reason = rejection(base, text, used);
+      const reason = rejection(base, text, used, uniqueKey);
       if (!reason) samples.push({ text, weight });
       else if (report) {
         report.filtered = (report.filtered ?? 0) + 1;
@@ -94,12 +100,12 @@ export function generateLexiconName(
       }
     }
     value = value.normalize("NFC").trim();
-    const reason = rejection(base, value, used);
+    const reason = rejection(base, value, used, uniqueKey);
     if (reason) {
       if (report) report.rejected[reason] = (report.rejected[reason] ?? 0) + 1;
       continue;
     }
-    used.add(value);
+    used.add(uniqueKey(value).normalize("NFC").trim());
     return value;
   }
   if (report) report.limited = true;

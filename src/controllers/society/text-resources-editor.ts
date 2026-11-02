@@ -13,12 +13,12 @@ import {
   type ResourcePack,
   resourcePackBytes,
   resourcePackSchema,
-  serializeResourcePack,
-  type WeightedText
+  serializeResourcePack
 } from "@/model/text-resources/schema";
 import { Layers } from "@/renderers/layers";
 import { TextLibrary } from "@/services/text-resource-library";
 import { Dialog } from "@/ui/dialog/dialog";
+import { readWeightedEntries, WeightedTextError, writeWeightedEntries } from "@/ui/weighted-text";
 import { downloadFile } from "@/utils/file-utils";
 import { t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
@@ -32,7 +32,17 @@ let status: HTMLElement;
 let draft: TextResourceDraft;
 let MapText: TextResourceManager;
 let mapIdentity: object;
+let epoch = 0;
+interface EditorSession {
+  map: object;
+  draft: TextResourceDraft;
+  epoch: number;
+}
+const captureSession = (): EditorSession => ({ map: mapIdentity, draft, epoch });
+const isCurrent = (session: EditorSession): boolean =>
+  session.map === options.map && session.map === mapIdentity && session.draft === draft && session.epoch === epoch;
 let rawDirty = false;
+let redoButton: HTMLButtonElement;
 const raw = new Map<string, { value: string; checked: boolean }>();
 const pending = new Map<string, () => void>();
 const extraRows = new Map<string, { pools: number; strategies: number }>();
@@ -76,9 +86,17 @@ function rememberControl(
     element.value = value.value;
     if (element instanceof HTMLInputElement) element.checked = value.checked;
   }
+  let previous = { value: element.value, checked: element instanceof HTMLInputElement && element.checked };
   const remember = () => {
-    raw.set(key, { value: element.value, checked: element instanceof HTMLInputElement && element.checked });
-    if (element.dataset.view !== "true") rawDirty = true;
+    const next = { value: element.value, checked: element instanceof HTMLInputElement && element.checked };
+    if (next.value === previous.value && next.checked === previous.checked) return;
+    previous = next;
+    raw.set(key, next);
+    if (element.dataset.view !== "true") {
+      rawDirty = true;
+      draft.discardRedo();
+      if (redoButton) redoButton.disabled = true;
+    }
     updateStatus();
   };
   element.addEventListener("input", remember);
@@ -115,6 +133,9 @@ function ruleReferences(ids: string[]): string[] {
     .map(([key]) => key);
 }
 function confirmReferences(ids: string[], action: () => void): void {
+  flush();
+  const session = captureSession();
+  const reviewed = JSON.stringify(draft.value);
   const references = ruleReferences(ids);
   if (!references.length) {
     action();
@@ -123,16 +144,25 @@ function confirmReferences(ids: string[], action: () => void): void {
   Dialog.confirm({
     title: t("Referenced lexicon"),
     message: escapeHtml(t("These rules reference this lexicon: {{rules}}", { rules: references.join(", ") })),
-    onConfirm: action
+    onConfirm: () => {
+      void attempt(() => {
+        flush();
+        if (reviewed !== JSON.stringify(draft.value)) confirmReferences(ids, action);
+        else action();
+      }, session);
+    }
   });
 }
 function confirmReplacement(
-  previous: ResourcePack | undefined,
+  readPrevious: () => ResourcePack | undefined,
   next: ResourcePack,
   replace: () => void | Promise<void>
 ): void {
-  if (!previous || JSON.stringify(previous) === JSON.stringify(next)) {
-    void attempt(replace);
+  const session = captureSession();
+  const previous = readPrevious();
+  const reviewed = JSON.stringify(previous);
+  if (!previous || reviewed === JSON.stringify(next)) {
+    void attempt(replace, session);
     return;
   }
   const lines = [t("Replace resource pack {{name}}?", { name: previous.name })];
@@ -166,14 +196,21 @@ function confirmReplacement(
     title: t("Replace resource pack"),
     message: lines.map(escapeHtml).join("<br>"),
     onConfirm: () => {
-      void attempt(replace);
+      void attempt(() => {
+        flush();
+        if (reviewed !== JSON.stringify(readPrevious())) {
+          confirmReplacement(readPrevious, next, replace);
+          return;
+        }
+        return replace();
+      }, session);
     }
   });
 }
 function importIntoDraft(resource: ResourcePack): void {
   flush();
   confirmReplacement(
-    MapText.packs().find(pack => pack.id === resource.id),
+    () => MapText.packs().find(pack => pack.id === resource.id),
     resource,
     () => {
       forget(resource.id);
@@ -186,6 +223,7 @@ function importIntoDraft(resource: ResourcePack): void {
 }
 async function apply(): Promise<void> {
   flush();
+  const session = captureSession();
   draft.value.nameCounters = LiveText.settings.nameCounters;
   options.map.textResources = draft.markApplied();
   LiveText.refresh([pack, options.map.lore]);
@@ -194,9 +232,9 @@ async function apply(): Promise<void> {
   updateStatus();
   try {
     await TextLibrary.saveDefaults(options.map.textResources);
-    Options.persist();
+    if (isCurrent(session)) Options.persist();
   } finally {
-    updateStatus();
+    if (isCurrent(session)) updateStatus();
   }
 }
 
@@ -234,10 +272,11 @@ function node<K extends keyof HTMLElementTagNameMap>(
 }
 
 function button(parent: HTMLElement, label: string, action: () => void | Promise<void>): HTMLButtonElement {
+  const session = captureSession();
   const element = node("button", parent, label);
   element.type = "button";
   element.addEventListener("click", () => {
-    void attempt(action);
+    void attempt(action, session);
   });
   return element;
 }
@@ -265,11 +304,13 @@ function resourceError(message: string): string {
   }
 }
 
-async function attempt(action: () => void | Promise<void>): Promise<void> {
+async function attempt(action: () => void | Promise<void>, session = captureSession()): Promise<void> {
+  if (!isCurrent(session)) return;
   try {
     error.textContent = "";
     await action();
   } catch (reason) {
+    if (!isCurrent(session)) return;
     error.textContent = `${t("Invalid resource")}: ${reason instanceof Error ? resourceError(reason.message) : String(reason)}`;
   }
 }
@@ -345,14 +386,19 @@ function render(): void {
   button(actions, t("Undo draft"), () => {
     if (rawDirty) flush();
     draft.undo();
+    epoch++;
     clearForms();
     render();
   });
-  button(actions, t("Redo draft"), () => {
+  redoButton = button(actions, t("Redo draft"), () => {
+    if (rawDirty) flush();
+    if (!draft.canRedo) return;
     draft.redo();
+    epoch++;
     clearForms();
     render();
-  }).disabled = !draft.canRedo;
+  });
+  redoButton.disabled = !draft.canRedo;
   button(actions, t("Discard draft"), () => {
     draft = new TextResourceDraft(LiveText.settings);
     clearForms();
@@ -447,16 +493,18 @@ function render(): void {
   button(controls, t("Import"), () => {
     upload.click();
   });
+  const uploadSession = captureSession();
   upload.addEventListener("change", () => {
     void attempt(async () => {
       const file = upload.files?.[0];
       if (!file) return;
       if (file.size > RESOURCE_PACK_BYTE_LIMIT) throw new Error(t("Resource pack exceeds 5 MB"));
       const source = await file.text();
+      if (!isCurrent(uploadSession)) return;
       const imported = source.trim().startsWith("{") ? parseResourcePack(source) : importLegacy(source);
       upload.value = "";
       importIntoDraft(imported);
-    });
+    }, uploadSession);
   });
   const source = MapText.packs().find(pack => pack.id === selected);
   if (source) renderPack(source);
@@ -481,13 +529,14 @@ function render(): void {
 function renderLibrary(): void {
   const container = section(body, t("Local resource library"));
   node("p", container, t("Installed packs are separate from this map. Importing a map does not install its packs."));
+  const session = captureSession();
   button(container, t("Retry storage"), async () => {
     await Options.retryTextResources();
-    render();
+    if (isCurrent(session)) render();
   });
   button(container, t("Refresh library"), async () => {
     await TextLibrary.refresh();
-    render();
+    if (isCurrent(session)) render();
   });
   node("p", container, t("Refreshing keeps this draft. Review changed packs and saved settings before saving again."));
   button(container, t("Restore saved text settings"), () => {
@@ -496,6 +545,7 @@ function renderLibrary(): void {
     flush();
     draft.value = saved;
     draft.checkpoint();
+    epoch++;
     clearForms();
     render();
   });
@@ -503,11 +553,11 @@ function renderLibrary(): void {
     flush();
     const resource = livePack(selected);
     confirmReplacement(
-      TextLibrary.packs().find(pack => pack.id === resource.id),
+      () => TextLibrary.packs().find(pack => pack.id === resource.id),
       resource,
       async () => {
         await TextLibrary.install(resource);
-        render();
+        if (isCurrent(session)) render();
       }
     );
   });
@@ -517,7 +567,7 @@ function renderLibrary(): void {
     button(row, t("Use in this map"), () => importIntoDraft(resource));
     button(row, t("Remove from library"), async () => {
       await TextLibrary.remove(resource.id);
-      render();
+      if (isCurrent(session)) render();
     });
     button(row, t("Export local pack"), () => {
       downloadFile(serializeResourcePack(resource), `${resource.id}.json`, "application/json;charset=utf-8");
@@ -812,11 +862,12 @@ function renderLexicons(source: ResourcePack): void {
       save({ ...structuredClone(base), id: `user.${crypto.randomUUID()}`, name: `${base.name} (${t("Copy")})` });
   });
   button(container, t("Delete lexicon"), () => {
-    confirmReferences([picker.value], () => {
-      forget(`${source.id}/lexicon/${picker.value}`);
+    const id = picker.value;
+    confirmReferences([id], () => {
+      forget(`${source.id}/lexicon/${id}`);
       MapText.install({
         ...livePack(source.id),
-        lexicons: livePack(source.id).lexicons.filter(base => base.id !== picker.value)
+        lexicons: livePack(source.id).lexicons.filter(base => base.id !== id)
       });
       changed();
       render();
@@ -830,6 +881,15 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
   const extra = extraRows.get(formKey) ?? { pools: 0, strategies: 0 };
   extraRows.set(formKey, extra);
   const base = structuredClone(source);
+  const resolved = MapText.resolveLexicon(base.id);
+  node(
+    "p",
+    parent,
+    t("Resolved from {{source}}; overridden sources: {{shadowed}}", {
+      source: resolved.packId ?? "—",
+      shadowed: resolved.shadowed.join(", ") || "—"
+    })
+  );
   const name = field(parent, t("Name"), base.name);
   const language = field(parent, t("Language"), base.language);
   const style = field(parent, t("Naming style"), base.style);
@@ -868,14 +928,20 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     rememberControl(input, label, `entity:${type}`);
     return input;
   });
-  node("p", parent, t("One entry per line. Append | weight to assign a weight. Full names are never split."));
-  const samples = field(parent, t("Complete names"), writeEntries(base.samples), true);
+  node(
+    "p",
+    parent,
+    t(
+      "One entry per line. Use JSON double quotes for literal pipes or spaces. Append | weight; scientific notation is supported."
+    )
+  );
+  const samples = field(parent, t("Complete names"), writeWeightedEntries(base.samples), true);
   const suffixes = field(parent, t("Generic suffixes, one per line"), base.suffixes.join("\n"), true);
   const forbidden = field(parent, t("Forbidden fragments, one per line"), base.forbidden.join("\n"), true);
   const tokens = section(parent, t("Morpheme pools"));
   const pools = Object.entries(base.tokens).map(([key, values]) => ({
     key: field(tokens, t("Pool ID"), key),
-    values: field(tokens, t("Entries"), writeEntries(values), true)
+    values: field(tokens, t("Entries"), writeWeightedEntries(values), true)
   }));
   const addPool = () => {
     pools.push({ key: field(tokens, t("Pool ID"), ""), values: field(tokens, t("Entries"), "", true) });
@@ -887,6 +953,7 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
   });
   const strategies = section(parent, t("Generation strategies"), true);
   const strategyFields: {
+    original: Lexicon["strategies"][number];
     kind: HTMLSelectElement;
     weight: HTMLInputElement | HTMLTextAreaElement;
     templates: HTMLInputElement | HTMLTextAreaElement;
@@ -906,9 +973,14 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
       strategy.kind
     );
     const weight = field(row, t("Weight (0 disables)"), strategy.weight);
-    const templates = field(row, t("Templates, e.g. {stem}{suffix}"), writeEntries(strategy.templates ?? []), true);
+    const templates = field(
+      row,
+      t("Templates, e.g. {stem}{suffix}"),
+      writeWeightedEntries(strategy.templates ?? []),
+      true
+    );
     const legacy = field(row, t("Original namesbase index"), strategy.base ?? 0);
-    strategyFields.push({ kind, weight, templates, legacy });
+    strategyFields.push({ original: strategy, kind, weight, templates, legacy });
   };
   base.strategies.forEach(addStrategy);
   for (let i = 0; i < extra.strategies; i++) addStrategy({ kind: "sample", weight: 1 });
@@ -916,6 +988,21 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     addStrategy({ kind: "sample", weight: 1 });
     extra.strategies++;
   });
+  const readPools = (): Lexicon["tokens"] => {
+    const entries: [string, Lexicon["samples"]][] = [];
+    const ids = new Set<string>();
+    for (const pool of pools) {
+      const id = pool.key.value.trim();
+      if (!id && !pool.values.value.trim()) continue;
+      if (!id || ids.has(id)) {
+        pool.key.focus();
+        throw new Error(id ? t("Pool ID already exists: {{id}}", { id }) : t("Pool ID is required"));
+      }
+      ids.add(id);
+      entries.push([id, readEntries(pool.values.value)]);
+    }
+    return Object.fromEntries(entries);
+  };
   const read = (): Lexicon =>
     lexiconSchema.parse({
       ...base,
@@ -929,19 +1016,20 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
       unique: unique.value === "true",
       entities: types.filter(input => input.checked).map(input => input.value),
       samples: readEntries(samples.value),
-      suffixes: lines(suffixes.value),
-      forbidden: lines(forbidden.value),
-      tokens: Object.fromEntries(
-        pools.filter(pool => pool.key.value.trim()).map(pool => [pool.key.value.trim(), readEntries(pool.values.value)])
-      ),
-      strategies: strategyFields.map(strategy => ({
-        kind: strategy.kind.value,
-        weight: Number(strategy.weight.value),
-        ...(strategy.kind.value === "legacy"
-          ? { base: Number(strategy.legacy.value) }
-          : strategy.kind.value === "sample"
-            ? {}
-            : { templates: readEntries(strategy.templates.value) })
+      suffixes: suffixes.value === base.suffixes.join("\n") ? base.suffixes : lines(suffixes.value),
+      forbidden: forbidden.value === base.forbidden.join("\n") ? base.forbidden : lines(forbidden.value),
+      tokens: readPools(),
+      strategies: strategyFields.map(({ original, kind, weight, templates, legacy }) => ({
+        ...original,
+        kind: kind.value,
+        weight: Number(weight.value),
+        ...(kind.value === "legacy" || legacy.value !== String(original.base ?? 0)
+          ? { base: Number(legacy.value) }
+          : {}),
+        ...((kind.value !== "legacy" && kind.value !== "sample") ||
+        templates.value !== writeWeightedEntries(original.templates ?? [])
+          ? { templates: readEntries(templates.value) }
+          : {})
       }))
     });
   pending.set(formKey, () => {
@@ -954,8 +1042,10 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
   const seed = field(parent, t("Preview seed"), "preview");
   seed.dataset.view = "true";
   const preview = node("p", parent);
+  const session = captureSession();
   button(parent, t("Preview names"), async () => {
     const { previewLexicon } = await import("@/model/text-resources/name-engine");
+    if (!isCurrent(session) || !preview.isConnected) return;
     preview.textContent = previewLexicon(read(), seed.value, (base, min, max, random) =>
       Names.getBase(base, min, max, undefined, random)
     ).join("、");
@@ -970,13 +1060,14 @@ const lines = (value: string): string[] =>
     .split(/\r?\n/)
     .map(line => line.trim())
     .filter(Boolean);
-const writeEntries = (entries: WeightedText[]): string =>
-  entries.map(item => (typeof item === "string" ? item : `${item.text} | ${item.weight}`)).join("\n");
-function readEntries(value: string): WeightedText[] {
-  return lines(value).map(line => {
-    const match = line.match(/^(.*?)\s*\|\s*([\d.]+)$/);
-    return match ? { text: match[1].trim(), weight: Number(match[2]) } : line;
-  });
+function readEntries(value: string): Lexicon["samples"] {
+  try {
+    return readWeightedEntries(value);
+  } catch (error) {
+    if (error instanceof WeightedTextError)
+      throw new Error(t("Invalid weighted entry on line {{line}}", { line: error.line }));
+    throw error;
+  }
 }
 
 function importLegacy(source: string): ResourcePack {

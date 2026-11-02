@@ -167,7 +167,7 @@ function onLoreChange(event: Event): void {
 
 function regenerateMapName(): void {
   Pins.clear("mapName");
-  Lore.rename(Names.getMapName());
+  Lore.rename(Names.getMapName(options.map.lore.name));
   Options.save();
   fillInputs();
 }
@@ -175,7 +175,7 @@ function regenerateMapName(): void {
 function regenerateEra(): void {
   Pins.clear("era");
   Pins.clear("eraShort");
-  Lore.setEra(Names.getEra());
+  Lore.setEra(Names.getEra(options.map.lore.calendar.era));
   Options.save();
   fillInputs();
 }

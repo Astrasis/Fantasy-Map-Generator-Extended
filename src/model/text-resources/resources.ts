@@ -50,6 +50,7 @@ export interface NameRequest {
   culture?: number;
   rule?: NamingRule;
   previousName?: string;
+  uniqueKey?: (candidate: string) => string;
 }
 
 export interface NamingDiagnostic {
@@ -105,16 +106,19 @@ export class TextResourceManager {
     return [...installed.values()];
   }
 
+  private comparePacks(a: ResourcePack, b: ResourcePack, language?: string): number {
+    return (
+      Number(this.settings.packs.includes(b)) - Number(this.settings.packs.includes(a)) ||
+      b.priority - a.priority ||
+      (language ? Number(b.language === language) - Number(a.language === language) : 0) ||
+      a.id.localeCompare(b.id)
+    );
+  }
+
   private active(language: string): ResourcePack[] {
     return this.packs()
       .filter(pack => pack.enabled && !this.settings.disabled.includes(pack.id) && matches(pack.language, language))
-      .sort(
-        (a, b) =>
-          Number(this.settings.packs.includes(b)) - Number(this.settings.packs.includes(a)) ||
-          b.priority - a.priority ||
-          Number(b.language === language) - Number(a.language === language) ||
-          a.id.localeCompare(b.id)
-      );
+      .sort((a, b) => this.comparePacks(a, b, language));
   }
 
   resolve(section: "terms" | "templates", id: string, language = this.language): TextResolution {
@@ -290,7 +294,7 @@ export class TextResourceManager {
   }
 
   lexicons(): Lexicon[] {
-    const definitions = new Map<string, Lexicon>();
+    const definitions = new Map<string, { base: Lexicon; pack: ResourcePack }>();
     const packs = this.packs()
       .filter(pack => pack.enabled && !this.settings.disabled.includes(pack.id))
       .sort(
@@ -299,8 +303,21 @@ export class TextResourceManager {
           a.priority - b.priority ||
           a.id.localeCompare(b.id)
       );
-    for (const pack of packs) for (const base of pack.lexicons) definitions.set(base.id, base);
-    return [...definitions.values()];
+    for (const pack of packs)
+      for (const base of pack.lexicons) {
+        const previous = definitions.get(base.id);
+        if (!previous || this.comparePacks(pack, previous.pack) < 0) definitions.set(base.id, { base, pack });
+      }
+    return [...definitions.values()].map(value => value.base);
+  }
+
+  resolveLexicon(id: string): { packId?: string; shadowed: string[] } {
+    const packs = this.packs()
+      .filter(
+        pack => pack.enabled && !this.settings.disabled.includes(pack.id) && pack.lexicons.some(base => base.id === id)
+      )
+      .sort((a, b) => this.comparePacks(a, b));
+    return { packId: packs[0]?.id, shadowed: packs.slice(1).map(pack => pack.id) };
   }
 
   allowsLegacy(request: NameRequest): boolean {
@@ -308,13 +325,19 @@ export class TextResourceManager {
     return (!rule.lexicon && (!rule.language || rule.language === "legacy")) || rule.fallback === "legacy";
   }
 
-  failureName(request: NameRequest): string {
+  existingName(request: NameRequest): string | undefined {
     if (request.previousName) return request.previousName;
     if (request.id !== undefined) {
       const entity = namedItems(request.entity).find(item => item?.i === request.id && !item.removed);
       const old = entity && itemName(request.entity, entity);
       if (old) return old;
     }
+    return undefined;
+  }
+
+  failureName(request: NameRequest): string {
+    const previous = this.existingName(request);
+    if (previous) return previous;
     const language = this.rule(request).language ?? this.language;
     const id = request.id ?? this.settings.nameCounters?.[`${request.entity}:anonymous`] ?? 0;
     return language.startsWith("zh") ? `未命名（${id}）` : `Unnamed (${request.entity}:${id})`;
@@ -370,10 +393,11 @@ export class TextResourceManager {
         const base = weighted(candidates, item => item.weight, random);
         if (!base) break;
         tried.push(base.id);
-        const value = generateLexiconName(base, random, used, legacy, report);
+        const value = generateLexiconName(base, random, used, legacy, report, request.uniqueKey);
         if (value) {
           if (record) {
-            this.reservations.add(request.entity, request.id, value);
+            const key = (request.uniqueKey?.(value) ?? value).normalize("NFC").trim();
+            this.reservations.add(request.entity, request.id, key);
             this.namingStatistics.generated++;
             if (index) this.namingStatistics.fallbacks++;
           }

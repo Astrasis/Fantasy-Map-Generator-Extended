@@ -38,6 +38,34 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it("preserves explicitly supplied map and era names on strict failures without templating them twice", () => {
+  MapText.settings.entityRules.map = { lexicon: "missing.map" };
+  MapText.settings.entityRules.era = { lexicon: "missing.era" };
+  expect(Names.getMapName("我的手写地图")).toBe("我的手写地图");
+  expect(Names.getEra("手写纪年")).toBe("手写纪年");
+  expect(Names.getEra("星辰纪元")).toBe("星辰纪元");
+  expect(Names.getMapName()).toMatch(/^未命名/);
+  expect(Names.getEra()).toMatch(/^未命名/);
+  expect(MapText.settings.nameCounters["map:anonymous"]).toBe(2);
+  expect(MapText.settings.nameCounters["era:anonymous"]).toBe(3);
+  expect(Names.resolveResourceName({ entity: "map", previousName: "旧地图" })).toEqual({
+    kind: "preserved",
+    name: "旧地图"
+  });
+});
+
+it("still generates fresh map names and eras when a resource succeeds or legacy is explicitly requested", () => {
+  MapText.settings.packs[0].lexicons[0].entities = ["map", "era"];
+  MapText.settings.entityRules.map = MapText.settings.entityRules.era = { lexicon: "sequence.burg" };
+  expect(Names.getMapName("旧地图")).not.toBe("旧地图");
+  expect(Names.getEra("旧纪年")).not.toBe("旧纪年");
+  MapText.settings.entityRules.map = { lexicon: "missing", fallback: "legacy" };
+  const legacy = vi.spyOn(Names, "getBase").mockReturnValue("Linden");
+  expect(Names.getMapName("旧地图")).not.toBe("旧地图");
+  expect(legacy).toHaveBeenCalled();
+  legacy.mockRestore();
+});
+
 it("protects manual names through the actual model and releases names after renaming or removing an entity", async () => {
   Burgs.rename(1, "临川");
   expect(Names.generate({ ...request, id: 2 })).toBe("白麓");
@@ -103,6 +131,21 @@ it("selects an available low-weight sample instead of retrying the used high-wei
   expect(report.attempts).toBe(1);
   expect(report.filtered).toBe(1);
   expect(generateLexiconName(base, Alea("review-skewed"), used)).toBeUndefined();
+});
+
+it.each(["sample", "template"] as const)("checks projected display names for %s strategies", kind => {
+  const base = lexiconSchema.parse({
+    ...samplePack.lexicons[0],
+    tokens: { a: ["临川", "白麓"] },
+    strategies: [kind === "sample" ? { kind } : { kind, templates: ["{a}"] }]
+  });
+  const used = new Set<string>();
+  const key = () => "同一个完整名称";
+  expect(generateLexiconName(base, () => 0, used, undefined, undefined, key)).toBe("临川");
+  expect([...used]).toEqual(["同一个完整名称"]);
+  const report: NameAttemptReport = { attempts: 0, rejected: {} };
+  expect(generateLexiconName(base, () => 0, used, undefined, report, key)).toBeUndefined();
+  expect(report.rejected.duplicate).toBe(kind === "sample" ? 2 : 80);
 });
 
 it("distinguishes the combination attempt limit from finite sample exhaustion", () => {

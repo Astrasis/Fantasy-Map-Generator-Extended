@@ -19,6 +19,9 @@ export class TextResourceDraft {
   get canRedo(): boolean {
     return this.next.length > 0;
   }
+  discardRedo(): void {
+    this.next.length = 0;
+  }
   checkpoint(): void {
     const valid = textSettingsSchema.parse(this.value);
     const next = JSON.stringify(valid);

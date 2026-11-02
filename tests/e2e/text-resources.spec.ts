@@ -11,13 +11,11 @@ test("keeps drafts across switches and reopening, supports undo, and saves a sep
 }) => {
   await page.evaluate(() => FMG.Controllers.TextResourcesEditor.open());
   const editor = page.locator("#textResourcesEditor");
-  await editor
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "draft.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(customPack))
-    });
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "draft.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(customPack))
+  });
   await editor.getByLabel("完整名称:", { exact: true }).fill("青梧\n鹿溪\n桐影");
   await editor.getByLabel("资源包:", { exact: true }).selectOption("builtin.zh-CN");
   await editor.getByLabel("资源包:", { exact: true }).selectOption(customPack.id);
@@ -85,11 +83,11 @@ test("uses canonical codes for identical translations and preserves custom liter
   const data = await page.evaluate(async () => {
     const choices = FMG.MapText.choices("river").slice(0, 2);
     FMG.MapText.settings.overrides["zh-CN"] = {
-      terms: Object.fromEntries(choices.map(item => ["river." + item.code, "同名类型"])),
+      terms: Object.fromEntries(choices.map(item => [`river.${item.code}`, "同名类型"])),
       templates: {}
     };
     const river = FMG.pack.rivers[0];
-    await FMG.Controllers.RiverEditor.open("river" + river.i);
+    await FMG.Controllers.RiverEditor.open(`river${river.i}`);
     return { id: river.i, codes: choices.map(item => item.code) };
   });
   for (const code of data.codes) {
@@ -170,13 +168,11 @@ test("reviews replacement changes and keeps the live map unchanged until applyin
   await page.evaluate(() => FMG.Controllers.TextResourcesEditor.open());
   const editor = page.locator("#textResourcesEditor");
   const importPack = async (resource: typeof customPack) =>
-    editor
-      .locator("input[type=file]")
-      .setInputFiles({
-        name: "replace.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(JSON.stringify(resource))
-      });
+    editor.locator("input[type=file]").setInputFiles({
+      name: "replace.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(resource))
+    });
   await importPack(customPack);
   await editor.getByRole("button", { name: "应用到地图", exact: true }).click();
   const replacement = { ...customPack, terms: { "biome.tundra": "新版冻原" }, lexicons: [] };
@@ -204,13 +200,11 @@ test("retains applied resources when an IndexedDB transaction aborts", async ({ 
     FMG.Controllers.TextResourcesEditor.open();
   });
   const editor = page.locator("#textResourcesEditor");
-  await editor
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "abort.json",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(customPack))
-    });
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "abort.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(customPack))
+  });
   await editor.getByRole("button", { name: "应用到地图", exact: true }).click();
   await expect(editor.getByRole("status")).toContainText("已应用到地图，尚未保存到本机");
   expect(await page.evaluate(() => FMG.MapText.term("biome.tundra"))).toBe("测试冻原");
@@ -328,7 +322,7 @@ test("round-trips Chinese maps and protects manually edited names and notes on l
 });
 
 for (const offline of [false, true])
-  test("exports Chinese SVG and PNG (" + (offline ? "offline" : "online") + ")", async ({ page }, info) => {
+  test(`exports Chinese SVG and PNG (${offline ? "offline" : "online"})`, async ({ page }, info) => {
     if (offline) await page.route(/^https:\/\//, route => route.abort());
     const names = await page.evaluate(() =>
       FMG.pack.burgs.filter(burg => burg.i && !burg.removed).map(burg => burg.name!)
@@ -387,6 +381,129 @@ for (const offline of [false, true])
     expect(visibleLabelPixels).toBeGreaterThan(1000);
     await page.screenshot({ path: info.outputPath("chinese-map-browser.png") });
   });
+
+test("branches from an undone draft without letting redo replace new input", async ({ page }, info) => {
+  await page.evaluate(() => FMG.Controllers.TextResourcesEditor.open());
+  const editor = page.locator("#textResourcesEditor");
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "branch.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(customPack))
+  });
+  const settings = editor.locator('[data-form="test.chinese/settings"]');
+  await settings.getByLabel("名称:", { exact: true }).fill("第一稿");
+  await settings.getByRole("button", { name: "保存资源包设置", exact: true }).click();
+  await editor.getByRole("button", { name: "撤销草稿修改", exact: true }).click();
+  const redo = editor.getByRole("button", { name: "重做草稿修改", exact: true });
+  await expect(redo).toBeEnabled();
+  await settings.getByLabel("名称:", { exact: true }).fill("撤销后的新输入");
+  await expect(redo).toBeDisabled();
+  await page.evaluate(() => {
+    FMG.Dialog.closeAll();
+    FMG.Controllers.TextResourcesEditor.open();
+  });
+  const event = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出", exact: true }).click();
+  const output = info.outputPath("branched.json");
+  await (await event).saveAs(output);
+  expect(JSON.parse(readFileSync(output, "utf8")).name).toBe("撤销后的新输入");
+  expect(await page.evaluate(() => FMG.MapText.settings.packs.some(pack => pack.id === "test.chinese"))).toBe(false);
+});
+
+test("round-trips weighted entries and preserves conflicting pool rows until corrected", async ({ page }, info) => {
+  const samples = ["星港 | 2", { text: "白麓", weight: 1e-7 }, { text: " 临川 ", weight: 0 }];
+  const resource = { ...customPack, lexicons: [{ ...customPack.lexicons[0], samples, tokens: { stem: ["临川"] } }] };
+  await page.evaluate(() => FMG.Controllers.TextResourcesEditor.open());
+  const editor = page.locator("#textResourcesEditor");
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "weighted.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(resource))
+  });
+  const download = async (name: string) => {
+    const event = page.waitForEvent("download");
+    await editor.getByRole("button", { name: "导出", exact: true }).click();
+    const output = info.outputPath(name);
+    await (await event).saveAs(output);
+    return JSON.parse(readFileSync(output, "utf8"));
+  };
+  expect((await download("unedited.json")).lexicons[0].samples).toEqual(samples);
+  await editor.getByText("词素池", { exact: true }).click();
+  await editor.getByRole("button", { name: "添加词素池", exact: true }).click();
+  await editor.getByLabel("词素池标识符:", { exact: true }).nth(1).fill("stem");
+  await editor.getByLabel("词条:", { exact: true }).nth(1).fill("白麓");
+  await editor.getByRole("button", { name: "导出", exact: true }).click();
+  await expect(editor.getByRole("alert")).toContainText("词素池标识符已存在");
+  await page.evaluate(() => {
+    FMG.Dialog.closeAll();
+    FMG.Controllers.TextResourcesEditor.open();
+  });
+  await expect(editor.getByLabel("词素池标识符:", { exact: true }).nth(0)).toHaveValue("stem");
+  await expect(editor.getByLabel("词素池标识符:", { exact: true }).nth(1)).toHaveValue("stem");
+  await expect(editor.getByLabel("词条:", { exact: true }).nth(1)).toHaveValue("白麓");
+  await editor.getByLabel("词素池标识符:", { exact: true }).nth(1).fill("other");
+  const exported = await download("corrected.json");
+  expect(exported.lexicons[0].samples).toEqual(samples);
+  expect(exported.lexicons[0].tokens).toEqual({ stem: ["临川"], other: ["白麓"] });
+});
+
+test("drops a delayed resource import after another map is loaded", async ({ page }, info) => {
+  const saved = await page.evaluate(() => FMG.Services.Save.prepareMapData());
+  await page.evaluate(() => {
+    const original = File.prototype.text;
+    File.prototype.text = function () {
+      if (this.name !== "delayed.json") return original.call(this);
+      File.prototype.text = original;
+      return original.call(this).then(
+        source =>
+          new Promise<string>(resolve => {
+            document.documentElement.dataset.importWaiting = "true";
+            addEventListener("test:resolve-import", () => resolve(source), { once: true });
+          })
+      );
+    };
+    FMG.Controllers.TextResourcesEditor.open();
+  });
+  const editor = page.locator("#textResourcesEditor");
+  await editor.locator("input[type=file]").setInputFiles({
+    name: "delayed.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...customPack, id: "test.delayed" }))
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-import-waiting", "true");
+  const count = await page.evaluate(() => FMG.mapHistory.length);
+  await page
+    .locator("#mapToLoad")
+    .setInputFiles({ name: "another.map", mimeType: "text/plain", buffer: Buffer.from(saved) });
+  await expect.poll(() => page.evaluate(() => FMG.mapHistory.length)).toBe(count + 1);
+  await page.evaluate(() => {
+    FMG.Dialog.closeAll();
+    FMG.Controllers.TextResourcesEditor.open();
+    dispatchEvent(new Event("test:resolve-import"));
+  });
+  const event = page.waitForEvent("download");
+  await editor.getByRole("button", { name: "导出", exact: true }).click();
+  const output = info.outputPath("after-map-load.json");
+  await (await event).saveAs(output);
+  expect(JSON.parse(readFileSync(output, "utf8")).id).not.toBe("test.delayed");
+  await expect(editor.getByLabel("资源包:", { exact: true }).locator('option[value="test.delayed"]')).toHaveCount(0);
+  expect(await page.evaluate(() => FMG.MapText.settings.packs.some(pack => pack.id === "test.delayed"))).toBe(false);
+});
+
+test("keeps handwritten map and era names when strict regeneration fails", async ({ page }) => {
+  await page.evaluate(() => {
+    FMG.options.map.lore.name = "手写地图名";
+    FMG.options.map.lore.calendar.era = "手写纪年";
+    FMG.MapText.settings.entityRules.map = { lexicon: "test.missing", fallback: "none" };
+    FMG.MapText.settings.entityRules.era = { lexicon: "test.missing", fallback: "none" };
+    FMG.Controllers.LoreEditor.open();
+  });
+  await page.locator("#loreMapNameRegenerate").click();
+  await page.locator("#loreEraRegenerate").click();
+  await expect(page.locator("#loreMapName")).toHaveValue("手写地图名");
+  await expect(page.locator("#loreEra")).toHaveValue("手写纪年");
+  expect(await page.evaluate(() => FMG.options.map.lore.calendar.era)).toBe("手写纪年");
+});
 
 test("loads and resaves old maps without translating existing proper names", async ({ page }) => {
   for (const version of ["1.139.4", "1.143.1", "1.154.0"]) {

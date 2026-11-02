@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Options } from "@/model/options/options-model";
 import { defaultTextSettings, resourcePackSchema } from "@/model/text-resources/schema";
+import { Dialog } from "@/ui/dialog/dialog";
 import { downloadFile } from "@/utils/file-utils";
 import { TextResourcesEditor } from "./text-resources-editor";
 
@@ -14,7 +15,7 @@ vi.mock("@/ui/dialog/dialog", () => ({
   Dialog: {
     destroy: (id: string) => document.querySelector(`#${id}`)?.remove(),
     open: vi.fn(),
-    confirm: ({ onConfirm }: { onConfirm: () => void }) => onConfirm()
+    confirm: vi.fn(({ onConfirm }: { onConfirm: () => void }) => onConfirm())
   }
 }));
 
@@ -54,6 +55,7 @@ const lexicon = '[data-form="user.test/lexicon/custom.names"]';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(Dialog.confirm).mockImplementation(({ onConfirm }) => onConfirm?.());
   options = Options.getDefaultOptions();
   options.map.textResources = { ...defaultTextSettings("zh-CN"), packs: [structuredClone(resource)] };
   document.body.innerHTML = '<div id="dialogs"></div>';
@@ -64,6 +66,160 @@ beforeEach(() => {
 });
 afterEach(() => {
   document.body.replaceChildren();
+});
+
+function importFile(source: Promise<string>): void {
+  const upload = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(upload, "files", { value: [{ size: 100, text: () => source }] });
+  upload.dispatchEvent(new Event("change"));
+}
+function replaceMap(name: string): void {
+  options.map = {
+    ...Options.getDefaultOptions().map,
+    textResources: {
+      ...defaultTextSettings("zh-CN"),
+      packs: [{ ...structuredClone(resource), name }]
+    }
+  };
+  TextResourcesEditor.open();
+}
+
+it.each(["map", "discard"])("invalidates a delayed import after replacing the %s", async replacement => {
+  let resolve!: (source: string) => void;
+  const source = new Promise<string>(done => {
+    resolve = done;
+  });
+  importFile(source);
+  if (replacement === "map") replaceMap("第二张地图");
+  else await click("Discard draft");
+  resolve(JSON.stringify({ ...resource, id: "user.late", name: "旧地图导入" }));
+  await source;
+  await Promise.resolve();
+  await click("Export");
+  const exported = JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0]));
+  expect(exported.id).toBe(resource.id);
+  expect(exported.name).toBe(replacement === "map" ? "第二张地图" : resource.name);
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("");
+});
+
+it("keeps a delayed import valid when reopening the same map draft", async () => {
+  let resolve!: (source: string) => void;
+  const source = new Promise<string>(done => {
+    resolve = done;
+  });
+  importFile(source);
+  TextResourcesEditor.open();
+  resolve(JSON.stringify({ ...resource, id: "user.late", name: "同图导入" }));
+  await source;
+  await Promise.resolve();
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0])).name).toBe("同图导入");
+  expect(options.map.textResources.packs).toEqual([resource]);
+});
+
+it("drops old-map replacement confirmations without touching the new draft", async () => {
+  let confirm!: () => void;
+  vi.mocked(Dialog.confirm).mockImplementation(({ onConfirm }) => {
+    confirm = onConfirm!;
+  });
+  importFile(Promise.resolve(JSON.stringify({ ...resource, name: "延迟替换" })));
+  await vi.waitFor(() => expect(confirm).toBeTypeOf("function"));
+  replaceMap("第二张地图");
+  confirm();
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0])).name).toBe("第二张地图");
+});
+
+it("reviews changed pack content again before an outstanding replacement is approved", async () => {
+  const confirmations: (() => void)[] = [];
+  vi.mocked(Dialog.confirm).mockImplementation(({ onConfirm }) => {
+    confirmations.push(onConfirm!);
+  });
+  importFile(Promise.resolve(JSON.stringify({ ...resource, name: "导入包" })));
+  await vi.waitFor(() => expect(confirmations).toHaveLength(1));
+  input(settings, "Name", "确认期间新编辑");
+  confirmations[0]();
+  await vi.waitFor(() => expect(confirmations).toHaveLength(2));
+  expect(vi.mocked(Dialog.confirm).mock.calls[1][0].message).toContain("确认期间新编辑");
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0])).name).toBe("确认期间新编辑");
+  confirmations[1]();
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[1][0])).name).toBe("导入包");
+  expect(options.map.textResources.packs).toEqual([resource]);
+});
+
+it("invalidates redo as soon as a changed input branches from an undone draft", async () => {
+  input(settings, "Name", "第一稿");
+  await click("Save pack settings");
+  await click("Undo draft");
+  const redo = [...document.querySelectorAll("button")].find(button => button.textContent === "Redo draft")!;
+  expect(redo.disabled).toBe(false);
+  input(terms, "Search", "custom");
+  expect(redo.disabled).toBe(false);
+  input(settings, "Name", "撤销后新输入");
+  expect(redo.disabled).toBe(true);
+  TextResourcesEditor.open();
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0])).name).toBe("撤销后新输入");
+  expect(options.map.textResources.packs).toEqual([resource]);
+});
+
+it("exports legal samples, token entries and templates unchanged without editing", async () => {
+  const base = resource.lexicons[0];
+  const original = resourcePackSchema.parse({
+    ...resource,
+    lexicons: [
+      {
+        ...base,
+        samples: ["星港 | 2", { text: "白麓", weight: 1e-7 }, { text: " 临川 ", weight: 1 }],
+        tokens: { stem: ['"山岭"', "北\\南", { text: "  松溪  ", weight: 0 }] },
+        strategies: [
+          { kind: "sample", weight: 1, base: 3, templates: ["{stem}"] },
+          { kind: "template", weight: 1e-7, base: 2, templates: ["{stem} | 2", { text: "{stem}", weight: 1e-7 }] },
+          { kind: "legacy", base: 0, templates: ["{stem}"] }
+        ],
+        suffixes: [" 川 "],
+        forbidden: [" 海 "]
+      }
+    ]
+  });
+  options.map.textResources.packs = [original];
+  options.map = { ...options.map };
+  TextResourcesEditor.open();
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0]))).toEqual(original);
+});
+
+it("keeps both duplicate pool rows visible until the conflicting ID is corrected", async () => {
+  await click("Add pool");
+  let ids = [...document.querySelectorAll<HTMLInputElement>(`${lexicon} [aria-label="Pool ID:"]`)];
+  ids[0].value = "stem";
+  ids[0].dispatchEvent(new Event("input"));
+  input(lexicon, "Entries", "临川");
+  await click("Add pool");
+  ids = [...document.querySelectorAll<HTMLInputElement>(`${lexicon} [aria-label="Pool ID:"]`)];
+  ids[1].value = "stem";
+  ids[1].dispatchEvent(new Event("input"));
+  const entries = [...document.querySelectorAll<HTMLTextAreaElement>(`${lexicon} [aria-label="Entries:"]`)];
+  entries[1].value = "白麓";
+  entries[1].dispatchEvent(new Event("input"));
+  await click("Export");
+  expect(downloadFile).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Pool ID already exists");
+  TextResourcesEditor.open();
+  ids = [...document.querySelectorAll<HTMLInputElement>(`${lexicon} [aria-label="Pool ID:"]`)];
+  expect(ids.map(id => id.value)).toEqual(["stem", "stem"]);
+  expect(
+    [...document.querySelectorAll<HTMLTextAreaElement>(`${lexicon} [aria-label="Entries:"]`)].map(input => input.value)
+  ).toEqual(["临川", "白麓"]);
+  ids[1].value = "other";
+  ids[1].dispatchEvent(new Event("input"));
+  await click("Export");
+  expect(JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0])).lexicons[0].tokens).toEqual({
+    stem: ["临川"],
+    other: ["白麓"]
+  });
 });
 
 it("exports current pack, term and lexicon edits without applying them to the map", async () => {

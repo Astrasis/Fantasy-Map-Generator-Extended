@@ -1,4 +1,8 @@
 {
+  "One entry per line. Use JSON double quotes for literal pipes or spaces. Append | weight; scientific notation is supported.": "每行一条。需保留竖线或首尾空格时，用 JSON 双引号包住文本；末尾可添加 | 权重，支持科学计数法。",
+  "Pool ID already exists: {{id}}": "词素池标识符已存在：{{id}}",
+  "Pool ID is required": "请输入词素池标识符",
+  "Invalid weighted entry on line {{line}}": "第 {{line}} 行的加权条目无效",
   "Refresh library": "刷新本机资源库",
   "Refreshing keeps this draft. Review changed packs and saved settings before saving again.": "刷新会保留当前草稿。再次保存前，请核对已变化的资源包和本机设置。",
   "Export size: {{bytes}} / {{limit}} bytes. Save edits to recalculate.": "导出大小：{{bytes}} / {{limit}} 字节。保存编辑后重新计算。",
@@ -88,7 +92,6 @@
   "Delete lexicon": "删除词库",
   "Unique names": "避免重名",
   "Applicable entities": "适用实体类型",
-  "One entry per line. Append | weight to assign a weight. Full names are never split.": "每行一个条目，可用“名称 | 权重”指定权重。完整名称不会被拆分。",
   "Complete names": "完整名称",
   "Generic suffixes, one per line": "通名后缀（每行一个）",
   "Forbidden fragments, one per line": "禁用片段（每行一个）",

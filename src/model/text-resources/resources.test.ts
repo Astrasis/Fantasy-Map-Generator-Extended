@@ -5,7 +5,7 @@ import english from "@/data/text-resources/en.json";
 import chinese from "@/data/text-resources/zh-CN.json";
 import { Names } from "@/model/society/names-generator";
 import { generateLexiconName, joinName } from "./name-engine";
-import { MapText } from "./resources";
+import { MapText, TextResourceManager } from "./resources";
 import { defaultTextSettings, lexiconSchema, parseResourcePack, resourcePackSchema } from "./schema";
 
 beforeEach(() => {
@@ -14,6 +14,77 @@ beforeEach(() => {
 });
 
 describe("portable map text resources", () => {
+  it.each([
+    { priorities: [0, 0], disabled: [], winner: "user.a", loser: "user.b" },
+    { priorities: [0, 5], disabled: [], winner: "user.b", loser: "user.a" },
+    { priorities: [5, 0], disabled: ["user.a"], winner: "user.b", loser: undefined }
+  ])(
+    "resolves terms, templates and same-ID lexicons with one pack precedence: %j",
+    ({ priorities, disabled, winner, loser }) => {
+      const settings = defaultTextSettings("zh-CN");
+      const packs = ["user.b", "user.a"].map(id =>
+        resourcePackSchema.parse({
+          format: "fmg-text-resources",
+          version: 1,
+          id,
+          name: id,
+          language: "zh-CN",
+          priority: priorities[id === "user.a" ? 0 : 1],
+          terms: { "custom.term": id },
+          templates: { "custom.template": id },
+          lexicons: [
+            {
+              id: "custom.shared",
+              name: id,
+              language: "zh-CN",
+              entities: ["burg"],
+              samples: [id],
+              strategies: [{ kind: "sample" }]
+            }
+          ]
+        })
+      );
+      settings.packs = packs;
+      settings.disabled = disabled;
+      const manager = new TextResourceManager(() => settings);
+      for (const section of ["terms", "templates"] as const)
+        expect(manager.resolve(section, section === "terms" ? "custom.term" : "custom.template").packId).toBe(winner);
+      expect(manager.lexicons().find(base => base.id === "custom.shared")?.name).toBe(winner);
+      expect(manager.resolveLexicon("custom.shared")).toEqual({ packId: winner, shadowed: loser ? [loser] : [] });
+      settings.packs.reverse();
+      expect(manager.lexicons().find(base => base.id === "custom.shared")?.name).toBe(winner);
+    }
+  );
+
+  it("keeps exact terminology language and existing nonconflicting lexicon order", () => {
+    const settings = defaultTextSettings("zh-CN");
+    const manager = new TextResourceManager(() => settings);
+    const original = manager.lexicons().map(base => base.id);
+    for (const [id, language] of [
+      ["user.a", "zh"],
+      ["user.b", "zh-CN"]
+    ])
+      manager.install(
+        resourcePackSchema.parse({
+          format: "fmg-text-resources",
+          version: 1,
+          id,
+          name: id,
+          language,
+          terms: { "custom.term": id },
+          lexicons: [
+            { id, name: id, language, entities: ["burg"], samples: ["临川"], strategies: [{ kind: "sample" }] }
+          ]
+        })
+      );
+    expect(manager.resolve("terms", "custom.term").packId).toBe("user.b");
+    expect(manager.lexicons().map(base => base.id)).toEqual([...original, "user.a", "user.b"]);
+    manager.install(resourcePackSchema.parse({ ...chinese, priority: -1000, terms: { "biome.tundra": "本机副本" } }));
+    expect(manager.term("biome.tundra")).toBe("本机副本");
+    settings.packs = settings.packs.filter(pack => pack.id !== chinese.id);
+    expect(manager.term("biome.tundra")).toBe("苔原");
+  });
+
   it("keeps identical translated choices distinct and preserves literal canonical-looking text", () => {
     MapText.settings.overrides.zh = { terms: { "river.river": "水道", "river.creek": "水道" }, templates: {} };
     expect(
