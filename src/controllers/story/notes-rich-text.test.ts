@@ -90,8 +90,43 @@ describe("rich text editor", () => {
       expect(quill.getContents().ops.some(op => typeof op.insert === "object" && format in op.insert)).toBe(false);
       expect(output.content.textContent).toContain("before");
       expect(output.content.textContent).toContain("after");
+      for (const html of [quill.getSemanticHTML(), quill.getSemanticHTML(0, quill.getLength() - 1)]) {
+        output.innerHTML = html;
+        expect(output.content.querySelector("[onerror], [onmouseover], iframe, .ql-formula")).toBeNull();
+        expect(output.content.textContent).toContain("before");
+        expect(output.content.textContent).toContain("after");
+      }
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["format", "paste"])("escapes a code-block language from %s in full and selection HTML", source => {
+    expect(quill.getModule("syntax")).toBeUndefined();
+    const language = '"><img src=x onerror=alert(1)>';
+    if (source === "format") {
+      setEditorHtml(quill, "<p>ordinary code</p>");
+      quill.formatLine(0, 1, "code-block", language, "silent");
+    } else {
+      const container = document.createElement("div");
+      container.className = "ql-code-block-container";
+      const block = document.createElement("div");
+      block.className = "ql-code-block";
+      block.dataset.language = language;
+      block.textContent = "ordinary code";
+      container.append(block);
+      setEditorHtml(quill, container.outerHTML);
+    }
+    const output = document.createElement("template");
+    output.innerHTML = getEditorHtml(quill);
+    expect(output.content.querySelector("pre")?.getAttribute("data-language")).toBe(language);
+    for (const html of [
+      getEditorHtml(quill),
+      quill.getSemanticHTML(),
+      quill.getSemanticHTML(0, quill.getLength() - 1)
+    ]) {
+      output.innerHTML = html;
+      expect(output.content.querySelector("img, [onerror]")).toBeNull();
     }
   });
 

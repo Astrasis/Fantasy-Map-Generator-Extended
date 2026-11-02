@@ -1,6 +1,9 @@
 import Quill, { Delta, type Range } from "quill";
 import { BlockEmbed } from "quill/blots/block";
+import { escapeText } from "quill/blots/text";
+import type { CodeBlockContainer } from "quill/formats/code";
 import { FontStyle } from "quill/formats/font";
+import { CodeBlock } from "quill/modules/syntax";
 import type Table from "quill/modules/table";
 import { ICONS } from "@/data/icons-list";
 import { tip } from "@/ui/tooltips";
@@ -24,6 +27,17 @@ class Divider extends BlockEmbed {
   }
 }
 Quill.register(Divider);
+
+// Quill registers this exporter even when syntax highlighting is disabled.
+class EscapedCodeBlockContainer extends (CodeBlock.requiredContainer as typeof CodeBlockContainer) {
+  html(index: number, length: number): string {
+    const [block] = this.children.find(index);
+    const language = (block?.domNode as Element | undefined)?.getAttribute("data-language") || "plain";
+    return `<pre data-language="${escapeText(language)}">\n${escapeText(this.code(index, length))}\n</pre>`;
+  }
+}
+CodeBlock.requiredContainer = EscapedCodeBlockContainer;
+Quill.register(EscapedCodeBlockContainer, true);
 
 // Unsupported markup stays in HTML mode. `pre` is absent on purpose: Quill holds a code block but
 // getSemanticHTML writes it back empty, so a note with one would lose its code on the first edit
