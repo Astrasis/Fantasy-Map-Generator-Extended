@@ -6,6 +6,8 @@ export type NameRejection = "empty" | "length" | "characters" | "forbidden" | "d
 export interface NameAttemptReport {
   attempts: number;
   rejected: Partial<Record<NameRejection, number>>;
+  filtered?: number;
+  limited?: boolean;
 }
 export type LegacyGenerator = (base: number, min?: number, max?: number, random?: RandomSource) => string;
 
@@ -39,6 +41,16 @@ export function joinName(proper: string, generic: string, suffixes: readonly str
     : `${proper} ${generic}`;
 }
 
+function rejection(base: Lexicon, value: string, used: Set<string>): NameRejection | undefined {
+  const length = Array.from(value).length;
+  if (!value) return "empty";
+  if (length < base.min || length > base.max) return "length";
+  if (/[{}<>\p{Cc}]/u.test(value)) return "characters";
+  if (base.forbidden.some(fragment => value.includes(fragment))) return "forbidden";
+  if (base.unique && used.has(value)) return "duplicate";
+  return undefined;
+}
+
 export function generateLexiconName(
   base: Lexicon,
   random: RandomSource,
@@ -46,12 +58,32 @@ export function generateLexiconName(
   legacy?: LegacyGenerator,
   report?: NameAttemptReport
 ): string | undefined {
+  const strategies = base.strategies.filter(strategy => strategy.weight > 0);
+  const samples: { text: string; weight: number }[] = [];
+  if (strategies.some(strategy => strategy.kind === "sample")) {
+    for (const sample of base.samples) {
+      const weight = typeof sample === "string" ? 1 : sample.weight;
+      if (!weight) continue;
+      const text = (typeof sample === "string" ? sample : sample.text).normalize("NFC").trim();
+      const reason = rejection(base, text, used);
+      if (!reason) samples.push({ text, weight });
+      else if (report) {
+        report.filtered = (report.filtered ?? 0) + 1;
+        report.rejected[reason] = (report.rejected[reason] ?? 0) + 1;
+      }
+    }
+  }
+  const available = strategies.filter(strategy => strategy.kind !== "sample" || samples.length);
+  if (!available.length) return undefined;
   for (let attempt = 0; attempt < 80; attempt++) {
     if (report) report.attempts++;
-    const strategy = weighted(base.strategies, item => item.weight, random);
+    const strategy =
+      attempt === 79 && samples.length
+        ? available.find(strategy => strategy.kind === "sample")
+        : weighted(available, item => item.weight, random);
     if (!strategy) return undefined;
     let value = "";
-    if (strategy.kind === "sample") value = choose(base.samples, random);
+    if (strategy.kind === "sample") value = choose(samples, random);
     else if (strategy.kind === "legacy") value = legacy?.(strategy.base!, base.min, base.max, random) ?? "";
     else {
       const template = choose(strategy.templates ?? [], random);
@@ -62,18 +94,7 @@ export function generateLexiconName(
       }
     }
     value = value.normalize("NFC").trim();
-    const length = Array.from(value).length;
-    const reason: NameRejection | undefined = !value
-      ? "empty"
-      : length < base.min || length > base.max
-        ? "length"
-        : /[{}<>\p{Cc}]/u.test(value)
-          ? "characters"
-          : base.forbidden.some(fragment => value.includes(fragment))
-            ? "forbidden"
-            : base.unique && used.has(value)
-              ? "duplicate"
-              : undefined;
+    const reason = rejection(base, value, used);
     if (reason) {
       if (report) report.rejected[reason] = (report.rejected[reason] ?? 0) + 1;
       continue;
@@ -81,5 +102,6 @@ export function generateLexiconName(
     used.add(value);
     return value;
   }
+  if (report) report.limited = true;
   return undefined;
 }

@@ -11,6 +11,7 @@ import {
   type RandomSource,
   weighted
 } from "./name-engine";
+import { itemName, NameReservations, namedItems } from "./name-reservations";
 import {
   defaultTextSettings,
   type Lexicon,
@@ -55,7 +56,7 @@ export interface NamingDiagnostic {
   entity: NameEntity;
   id?: number | string;
   language: string;
-  reason: "missing" | "exhausted" | "fallback";
+  reason: "missing" | "exhausted" | "attempt-limit" | "fallback";
   lexicons: string[];
   attempts: number;
   rejected: NameAttemptReport["rejected"];
@@ -81,6 +82,7 @@ const matches = (a: string, b: string): boolean => a === b || a.split("-")[0] ==
 export class TextResourceManager {
   constructor(private readonly settingsProvider?: () => TextSettings) {}
   private used = new Map<string, Set<string>>();
+  private reservations = new NameReservations();
   readonly missing = new Set<string>();
   readonly namingDiagnostics: NamingDiagnostic[] = [];
   readonly namingStatistics: NamingStatistics = { requests: 0, generated: 0, failed: 0, fallbacks: 0 };
@@ -263,6 +265,7 @@ export class TextResourceManager {
 
   resetNames(resetCounters = true): void {
     this.used.clear();
+    this.reservations.clear();
     this.missing.clear();
     this.namingDiagnostics.length = 0;
     Object.assign(this.namingStatistics, { requests: 0, generated: 0, failed: 0, fallbacks: 0 });
@@ -307,30 +310,10 @@ export class TextResourceManager {
 
   failureName(request: NameRequest): string {
     if (request.previousName) return request.previousName;
-    const collection: Partial<Record<NameEntity, string>> = {
-      burg: "burgs",
-      state: "states",
-      province: "provinces",
-      culture: "cultures",
-      religion: "religions",
-      deity: "religions",
-      river: "rivers",
-      route: "routes",
-      marker: "markers",
-      lake: "features",
-      ocean: "features",
-      sea: "features",
-      gulf: "features",
-      island: "features",
-      continent: "features"
-    };
-    if (typeof pack !== "undefined" && request.id !== undefined) {
-      const data: unknown = Reflect.get(pack, collection[request.entity] ?? "");
-      if (Array.isArray(data)) {
-        const entity = (data as { i?: number; name?: string; deity?: string }[]).find(item => item?.i === request.id);
-        const old = request.entity === "deity" ? entity?.deity : entity?.name;
-        if (old) return old;
-      }
+    if (request.id !== undefined) {
+      const entity = namedItems(request.entity).find(item => item?.i === request.id && !item.removed);
+      const old = entity && itemName(request.entity, entity);
+      if (old) return old;
     }
     const language = this.rule(request).language ?? this.language;
     const id = request.id ?? this.settings.nameCounters?.[`${request.entity}:anonymous`] ?? 0;
@@ -364,8 +347,10 @@ export class TextResourceManager {
       policy === "language"
         ? available.filter(base => !primary.includes(base) && matches(base.language, language))
         : [];
-    const used = history.get(request.entity) ?? new Set<string>();
-    history.set(request.entity, used);
+    const used = record ? this.reservations.names(request.entity) : (history.get(request.entity) ?? new Set<string>());
+    if (record) {
+      for (const name of history.get(request.entity) ?? []) used.add(name);
+    } else history.set(request.entity, used);
     const report: NameAttemptReport = { attempts: 0, rejected: {} };
     const tried: string[] = [];
     const diagnose = (reason: NamingDiagnostic["reason"]) => {
@@ -388,6 +373,7 @@ export class TextResourceManager {
         const value = generateLexiconName(base, random, used, legacy, report);
         if (value) {
           if (record) {
+            this.reservations.add(request.entity, request.id, value);
             this.namingStatistics.generated++;
             if (index) this.namingStatistics.fallbacks++;
           }
@@ -401,7 +387,7 @@ export class TextResourceManager {
       this.namingStatistics.failed++;
       this.missing.add(`name:${request.entity}:${rule.lexicon ?? rule.language}`);
     }
-    diagnose(tried.length ? "exhausted" : "missing");
+    diagnose(!tried.length ? "missing" : report.limited ? "attempt-limit" : "exhausted");
     return undefined;
   }
 

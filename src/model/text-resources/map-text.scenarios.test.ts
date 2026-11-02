@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Options } from "@/model/options/options-model";
+import { Burgs } from "@/model/political/burgs-generator";
 import { generateMap, living } from "@/model/real-map.testing";
 import { Names } from "@/model/society/names-generator";
 import { Catalog } from "@/utils/i18n";
@@ -12,6 +13,8 @@ beforeEach(() => {
   MapText.resetNames();
   Catalog.use("en", {});
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 const names = (): Record<string, string[]> => ({
   burgs: living(pack.burgs).map(item => item.name || ""),
@@ -35,6 +38,65 @@ describe("map text in real generated worlds", () => {
     expect(MapText.namingStatistics.failed, JSON.stringify(MapText.namingDiagnostics)).toBe(0);
     expect([...MapText.missing]).toEqual([]);
   }, 30000);
+  it("names a larger world with current-entity reservations", async () => {
+    await generateMap({ seed: "large-text-reliability", template: "archipelago", points: 30000 });
+    expect(grid.cells.i.length).toBeGreaterThan(25000);
+    for (const items of [living(pack.burgs), living(pack.cultures), living(pack.religions), pack.rivers]) {
+      const names = items.map(item => item.name).filter(Boolean);
+      expect(new Set(names).size).toBe(names.length);
+    }
+    expect(MapText.namingStatistics.failed, JSON.stringify(MapText.namingDiagnostics)).toBe(0);
+  }, 60000);
+
+  it("preserves manual names and deterministic counters through twenty edit and model-save cycles", async () => {
+    vi.stubGlobal("location", new URL("http://localhost/?options=default"));
+    await generateMap({ seed: "text-edit-save-sequence", points: 3000 });
+    const [manual, generated, replay] = living(pack.burgs);
+    const resource = resourcePackSchema.parse({
+      format: "fmg-text-resources",
+      version: 1,
+      id: "sequence",
+      name: "连续编辑",
+      language: "zh-CN",
+      lexicons: [
+        {
+          id: "sequence.burg",
+          name: "城镇",
+          language: "zh-CN",
+          entities: ["burg"],
+          samples: ["临川"],
+          strategies: [{ kind: "sample" }]
+        }
+      ]
+    });
+    MapText.install(resource);
+    MapText.settings.entityRules[`burg:${generated.i}`] = { lexicon: "sequence.burg" };
+    for (let step = 0; step < 20; step++) {
+      const manualName = `手写城${step}`;
+      const candidate = `新城${step}`;
+      Burgs.rename(manual.i, manualName);
+      const base = MapText.settings.packs.find(pack => pack.id === resource.id)!.lexicons[0];
+      base.samples = [
+        { text: manualName, weight: 100000 },
+        { text: candidate, weight: 1 }
+      ];
+      Burgs.rename(generated.i, Names.generate({ entity: "burg", id: generated.i, culture: generated.culture }));
+      expect(pack.burgs[generated.i].name).toBe(candidate);
+      const saved = JSON.stringify({ map: options.map, burgs: pack.burgs });
+      const request = { entity: "burg" as const, id: replay.i, culture: replay.culture };
+      const expected = Names.generate(request);
+      await Promise.resolve();
+      const restored = JSON.parse(saved);
+      Options.applyLoaded(restored.map);
+      pack.burgs = restored.burgs;
+      MapText.resetNames(false);
+      expect(Names.generate(request)).toBe(expected);
+      expect(pack.burgs[manual.i].name).toBe(manualName);
+      expect(pack.burgs[generated.i].name).toBe(candidate);
+    }
+    expect(MapText.settings.nameCounters[`burg:${generated.i}`]).toBeGreaterThanOrEqual(20);
+  }, 30000);
+
   for (const template of ["continents", "archipelago", "pangea"]) {
     for (const culture of ["european", "oriental", "highFantasy"]) {
       for (const language of ["zh-CN", "en"]) {

@@ -9,8 +9,11 @@ import {
   type NameEntity,
   type NamingRule,
   parseResourcePack,
+  RESOURCE_PACK_BYTE_LIMIT,
   type ResourcePack,
+  resourcePackBytes,
   resourcePackSchema,
+  serializeResourcePack,
   type WeightedText
 } from "@/model/text-resources/schema";
 import { Layers } from "@/renderers/layers";
@@ -53,7 +56,7 @@ function updateStatus(): void {
       : TextLibrary.isSaved(draft.value)
         ? t("Saved in this browser")
         : t("Applied to map; not saved in this browser");
-  if (TextLibrary.error) status.textContent += `: ${TextLibrary.error}`;
+  if (TextLibrary.error) status.textContent += `: ${resourceError(TextLibrary.error)}`;
 }
 function rememberControl(
   element: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
@@ -239,12 +242,35 @@ function button(parent: HTMLElement, label: string, action: () => void | Promise
   return element;
 }
 
+function resourceError(message: string): string {
+  switch (message) {
+    case "Resource library changed in another window. Refresh the library and review before retrying.":
+      return t("Resource library changed in another window. Refresh the library and review before retrying.");
+    case "Resource storage timed out":
+      return t("Resource storage timed out");
+    case "Resource storage verification failed":
+      return t("Resource storage verification failed");
+    case "Resource operation cancelled":
+      return t("Resource operation cancelled");
+    case "IndexedDB is not supported":
+      return t("This browser does not support local resource storage");
+    case "Referenced resource library is missing":
+      return t("The saved resource library could not be found");
+    case "Resource library is unavailable":
+      return t("Resource library is unavailable");
+    case "Resource pack exceeds 5 MB":
+      return t("Resource pack exceeds 5 MB");
+    default:
+      return message;
+  }
+}
+
 async function attempt(action: () => void | Promise<void>): Promise<void> {
   try {
     error.textContent = "";
     await action();
   } catch (reason) {
-    error.textContent = `${t("Invalid resource")}: ${reason instanceof Error ? reason.message : String(reason)}`;
+    error.textContent = `${t("Invalid resource")}: ${reason instanceof Error ? resourceError(reason.message) : String(reason)}`;
   }
 }
 
@@ -425,7 +451,7 @@ function render(): void {
     void attempt(async () => {
       const file = upload.files?.[0];
       if (!file) return;
-      if (file.size > 5_000_000) throw new Error(t("Resource pack exceeds 5 MB"));
+      if (file.size > RESOURCE_PACK_BYTE_LIMIT) throw new Error(t("Resource pack exceeds 5 MB"));
       const source = await file.text();
       const imported = source.trim().startsWith("{") ? parseResourcePack(source) : importLegacy(source);
       upload.value = "";
@@ -459,6 +485,11 @@ function renderLibrary(): void {
     await Options.retryTextResources();
     render();
   });
+  button(container, t("Refresh library"), async () => {
+    await TextLibrary.refresh();
+    render();
+  });
+  node("p", container, t("Refreshing keeps this draft. Review changed packs and saved settings before saving again."));
   button(container, t("Restore saved text settings"), () => {
     const saved = TextLibrary.defaults();
     if (!saved) throw new Error(TextLibrary.error || t("Resource library is unavailable"));
@@ -489,7 +520,7 @@ function renderLibrary(): void {
       render();
     });
     button(row, t("Export local pack"), () => {
-      downloadFile(JSON.stringify(resource, null, 2), `${resource.id}.json`, "application/json;charset=utf-8");
+      downloadFile(serializeResourcePack(resource), `${resource.id}.json`, "application/json;charset=utf-8");
     });
   }
 }
@@ -582,10 +613,13 @@ function renderPack(source: ResourcePack): void {
     render();
   });
   button(container, t("Export"), () => {
-    downloadFile(JSON.stringify(source, null, 2), `${source.id}.json`, "application/json;charset=utf-8");
+    flush();
+    downloadFile(serializeResourcePack(livePack(source.id)), `${source.id}.json`, "application/json;charset=utf-8");
+    updateStatus();
   });
   button(container, t("Duplicate resource pack"), () => {
-    const copy = structuredClone(source);
+    flush();
+    const copy = structuredClone(livePack(source.id));
     copy.id = `user.${crypto.randomUUID()}`;
     copy.name += ` (${t("Copy")})`;
     copy.lexicons.forEach((base, index) => {
@@ -608,6 +642,17 @@ function renderPack(source: ResourcePack): void {
       }
     );
   });
+  const bytes = resourcePackBytes(source);
+  node(
+    "p",
+    container,
+    t("Export size: {{bytes}} / {{limit}} bytes. Save edits to recalculate.", {
+      bytes,
+      limit: RESOURCE_PACK_BYTE_LIMIT
+    })
+  );
+  if (bytes >= RESOURCE_PACK_BYTE_LIMIT * 0.9)
+    node("p", container, t("Split large packs before exporting. Map files keep their complete embedded resources."));
   const name = field(container, t("Name"), source.name);
   const language = field(container, t("Language"), source.language);
   const priority = field(container, t("Priority"), source.priority);
@@ -690,8 +735,13 @@ function renderDictionary(source: ResourcePack, type: "terms" | "templates", lab
   const id = field(container, t("Semantic ID"), "");
   const value = field(container, t("Translation or template"), "", true);
   button(container, t("Add entry"), () => {
-    MapText.install({ ...livePack(source.id), [type]: { ...livePack(source.id)[type], [id.value]: value.value } });
-    changed();
+    flush();
+    const current = livePack(source.id);
+    const key = id.value.trim();
+    if (Object.hasOwn(current[type], key))
+      throw new Error(t("This semantic ID already exists. Edit the existing entry."));
+    MapText.install({ ...current, [type]: { ...current[type], [key]: value.value } });
+    draft.checkpoint();
     render();
   });
 }
@@ -756,7 +806,8 @@ function renderLexicons(source: ResourcePack): void {
     );
   });
   button(container, t("Duplicate lexicon"), () => {
-    const base = source.lexicons.find(base => base.id === picker.value);
+    flush();
+    const base = livePack(source.id).lexicons.find(base => base.id === picker.value);
     if (base)
       save({ ...structuredClone(base), id: `user.${crypto.randomUUID()}`, name: `${base.name} (${t("Copy")})` });
   });

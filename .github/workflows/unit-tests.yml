@@ -1,10 +1,19 @@
 name: Unit Tests
 on:
+  push:
+    branches: [dev]
   pull_request:
-    branches: [master, "[0-9]*.[0-9]*.[0-9]*"]
+    branches: [dev, master, "[0-9]*.[0-9]*.[0-9]*"]
 
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
+
+concurrency:
+  group: unit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   # Electron is only needed to package the desktop app, skip its ~100 MB binary here
@@ -27,8 +36,11 @@ jobs:
       - name: Check the public assets index.html serves are stamped with their current contents
         run: node scripts/stamp-assets.js --check
 
+      - name: Check TypeScript
+        run: npx tsc --noEmit
+
       - name: Run Unit tests
-        run: npm run test
+        run: npm run test -- --run
 
       - name: Run script tests
         run: npm run test:scripts

@@ -30,6 +30,11 @@ beforeEach(() => {
   vi.spyOn(LocalDB, "set").mockImplementation(async (key, value) => {
     stored.set(key, structuredClone(value));
   });
+  vi.spyOn(LocalDB, "update").mockImplementation(async <T>(key: string, change: (current: T | null) => T) => {
+    const next = change((stored.get(key) ?? null) as T | null);
+    stored.set(key, structuredClone(next));
+    return next;
+  });
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -39,7 +44,7 @@ afterEach(() => {
 it("retries a failed first migration using the complete local settings", async () => {
   const text = settings();
   localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify({ map: { textResources: text } }));
-  vi.mocked(LocalDB.set).mockRejectedValueOnce(new Error("Quota exceeded"));
+  vi.mocked(LocalDB.update).mockRejectedValueOnce(new Error("Quota exceeded"));
   Options.restore();
   await Options.restoreTextResources();
   expect(TextLibrary.ready).toBe(false);
@@ -66,7 +71,7 @@ it("recovers an unreadable referenced library without silently replacing the map
   expect(options.map.textResources.packs).toEqual([]);
   expect(localStorage.getItem(OPTIONS_STORAGE_KEY)).toBe(original);
   expect(TextLibrary.defaults()?.packs).toEqual(text.packs);
-  expect(LocalDB.set).not.toHaveBeenCalled();
+  expect(LocalDB.update).not.toHaveBeenCalled();
 
   options.map.textResources = TextLibrary.defaults()!;
   Options.acceptTextResources();

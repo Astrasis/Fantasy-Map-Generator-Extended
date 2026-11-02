@@ -141,8 +141,27 @@ export function defaultTextSettings(language = "en"): TextSettings {
   });
 }
 
+export const RESOURCE_PACK_BYTE_LIMIT = 5_000_000;
+
+export function resourcePackBytes(pack: ResourcePack): number {
+  return new TextEncoder().encode(JSON.stringify(pack, null, 2)).byteLength;
+}
+
+export function serializeResourcePack(pack: ResourcePack): string {
+  const source = JSON.stringify(resourcePackSchema.parse(pack), null, 2);
+  checkResourcePackSize(source);
+  return source;
+}
+
+function checkResourcePackSize(source: string): void {
+  if (new TextEncoder().encode(source).byteLength > RESOURCE_PACK_BYTE_LIMIT)
+    throw new Error("Resource pack exceeds 5 MB");
+}
+
 export function parseResourcePack(source: string): ResourcePack {
-  if (new TextEncoder().encode(source).byteLength > 5_000_000) throw new Error("Resource pack exceeds 5 MB");
+  checkResourcePackSize(source);
   const data: unknown = JSON.parse(source);
-  return resourcePackSchema.parse(data);
+  const pack = resourcePackSchema.parse(data);
+  checkResourcePackSize(JSON.stringify(pack, null, 2));
+  return pack;
 }

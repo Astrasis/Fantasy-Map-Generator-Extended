@@ -317,7 +317,7 @@ function changeTags(this: HTMLInputElement): void {
 
 function generateNameCulture(): void {
   const river = getRiver();
-  const name = Rivers.getName(river.mouth);
+  const name = Rivers.getName(river.mouth, river.i);
   ensureEl<HTMLInputElement>("riverName").value = name;
   Rivers.rename(river.i, name);
   Layers.draw("labels");
