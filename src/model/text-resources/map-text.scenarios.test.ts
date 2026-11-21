@@ -38,6 +38,17 @@ describe("map text in real generated worlds", () => {
     expect(MapText.namingStatistics.failed, JSON.stringify(MapText.namingDiagnostics)).toBe(0);
     expect([...MapText.missing]).toEqual([]);
   }, 30000);
+  it.each(["classical", "jiangnan", "frontier", "woodland"])(
+    "names a default-size world using only the %s style",
+    async style => {
+      MapText.settings.naming = { language: "zh-CN", style, fallback: "none" };
+      await generateMap({ seed: "regional-text-capacity", template: "continents", points: 10000 });
+      expect(pack.routes.length).toBeGreaterThan(100);
+      expect(MapText.namingStatistics.failed, JSON.stringify(MapText.namingDiagnostics)).toBe(0);
+      expect([...MapText.missing]).toEqual([]);
+    },
+    30000
+  );
   it("names a larger world with current-entity reservations", async () => {
     await generateMap({ seed: "large-text-reliability", template: "archipelago", points: 30000 });
     expect(grid.cells.i.length).toBeGreaterThan(25000);
