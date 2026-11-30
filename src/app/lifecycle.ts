@@ -67,6 +67,7 @@ export type GenerationConfig = {
 
 /** Generate a whole new world */
 export async function generate(config?: GenerationConfig): Promise<void> {
+  window.dispatchEvent(new Event("map:changing"));
   try {
     const { seed: precreatedSeed, graph: precreatedGraph, width, height, points, jitter } = config || {};
     Options.setGraphSize(width, height);
@@ -113,6 +114,8 @@ export async function generate(config?: GenerationConfig): Promise<void> {
         { label: t("Ignore") }
       ]
     });
+  } finally {
+    window.dispatchEvent(new Event("map:change-ended"));
   }
 }
 

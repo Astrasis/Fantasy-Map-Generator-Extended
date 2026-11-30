@@ -45,6 +45,11 @@ jobs:
       - name: Run script tests
         run: npm run test:scripts
 
+      - name: Check standalone MCP and its pairing workflow (no Pi required)
+        run: |
+          npm run check:mcp
+          npm run test:mcp
+
   # real-map restoration scenarios, kept out of the main run so it stays fast
   scenarios:
     timeout-minutes: 30

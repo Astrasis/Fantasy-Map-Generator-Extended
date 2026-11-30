@@ -17,6 +17,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && node scripts/pwa-precache.mjs",
+    "mcp:map": "node mcp/host.mts",
+    "mcp:dev": "node mcp/host.mts --dev",
+    "test:mcp": "node --test mcp/*.test.mts",
+    "check:mcp": "tsc --project mcp/tsconfig.json",
     "preview": "vite preview",
     "electron": "node scripts/electron.mjs",
     "test": "vitest",

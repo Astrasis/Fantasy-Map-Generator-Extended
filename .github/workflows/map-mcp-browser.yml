@@ -1,0 +1,51 @@
+name: Map MCP Browser
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &map-mcp-paths
+      - '.github/workflows/map-mcp-browser.yml'
+      - 'tests/map-mcp/**'
+      - 'mcp/**'
+      - 'src/**'
+      - 'public/**'
+      - 'package*.json'
+      - 'tsconfig.json'
+      - 'vite.config.ts'
+      - 'scripts/pwa-precache.mjs'
+  push:
+    branches: [dev]
+    paths: *map-mcp-paths
+
+permissions:
+  contents: read
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - name: Run the production map pairing acceptance test
+        shell: bash
+        run: |
+          private=$(mktemp -d)
+          export TMPDIR="$private" FMG_MCP_DESCRIPTOR="$private/connection.json" FMG_PORT=0
+          setsid npm run mcp:map >/dev/null 2>&1 &
+          host_pid=$!
+          cleanup() {
+            kill -TERM -- "-$host_pid" 2>/dev/null || true
+            wait "$host_pid" 2>/dev/null || true
+            rm -rf -- "$private"
+          }
+          trap cleanup EXIT
+          npx playwright test --config tests/map-mcp/playwright.config.ts --output "$private/test-results"

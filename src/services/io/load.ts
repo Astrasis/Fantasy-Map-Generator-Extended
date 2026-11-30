@@ -270,6 +270,7 @@ function showUploadMessage(type: string, mapData: string[] | null, mapVersion: s
 }
 
 async function parseLoadedData(data: string[], mapVersion: string | null): Promise<void> {
+  window.dispatchEvent(new Event("map:changing"));
   let isLogGroupOpen = false;
 
   try {
@@ -476,6 +477,7 @@ async function parseLoadedData(data: string[], mapVersion: string | null): Promi
     });
   } finally {
     if (isLogGroupOpen) console.groupEnd();
+    window.dispatchEvent(new Event("map:change-ended"));
   }
 }
 
