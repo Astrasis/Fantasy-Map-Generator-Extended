@@ -1,4 +1,5 @@
 import { MapEntities } from "@/model/map-entities";
+import { markManualBurgName } from "@/model/political/burg-name-origin";
 import type { LayerId } from "@/renderers/layers";
 import type { ChangeRow } from "@/services/assistant/chats";
 import { CELL_FIELDS } from "./fields";
@@ -282,5 +283,6 @@ export class Change {
     }
     if (value === undefined) delete node[last];
     else node[last] = structuredClone(value);
+    if (row.field === "name" && row.key.startsWith("burg:")) markManualBurgName(item as { name?: string });
   }
 }

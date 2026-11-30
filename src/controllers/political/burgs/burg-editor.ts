@@ -5,6 +5,7 @@ import type { Market } from "@/model/economy/markets-generator";
 import { Markets } from "@/model/economy/markets-generator";
 import { Production } from "@/model/economy/production-generator";
 import { Icons } from "@/model/icons";
+import { markGeneratedBurgName } from "@/model/political/burg-name-origin";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Names } from "@/model/society/names-generator";
@@ -375,6 +376,7 @@ function generateNameRandom(): void {
     () => Names.getBase(base)
   );
   changeName();
+  markGeneratedBurgName(pack.burgs[id]);
 }
 
 function changeGroup(this: HTMLSelectElement): void {
@@ -400,6 +402,7 @@ function generateNameCulture(): void {
     Names.getCulture(culture)
   );
   changeName();
+  markGeneratedBurgName(pack.burgs[id]);
 }
 
 function changePopulation(): void {

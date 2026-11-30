@@ -1,6 +1,7 @@
 import { type HierarchyCircularNode, pack as packLayout, select, stratify } from "d3";
 import { Controllers } from "@/controllers";
 import { Markets } from "@/model/economy/markets-generator";
+import { markGeneratedBurgName } from "@/model/political/burg-name-origin";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Burgs } from "@/model/political/burgs-generator";
 import { Names } from "@/model/society/names-generator";
@@ -544,6 +545,7 @@ function regenerateNames(): void {
       b.i,
       Names.generate({ entity: "burg", id: b.i, culture: b.culture }, () => Names.getCulture(b.culture!))
     );
+    markGeneratedBurgName(b);
   }
 
   burgsTable.refresh();

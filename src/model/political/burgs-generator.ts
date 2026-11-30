@@ -20,6 +20,7 @@ import { minmax, normalize, rn } from "@/utils/number-utils";
 import { each, gauss, P } from "@/utils/probability-utils";
 import { safeParseJSON } from "@/utils/string-utils";
 import { requireName, requireOneOf } from "@/utils/validation-utils";
+import { markGeneratedBurgName, markManualBurgName } from "./burg-name-origin";
 
 const BUILDINGS = ["citadel", "plaza", "shanty", "temple", "walls"] as const;
 
@@ -125,9 +126,7 @@ class BurgModule {
         burg.i = burgId;
         burg.state = burgId;
         burg.culture = cells.culture[burg.cell];
-        burg.name = Names.generate({ entity: "burg", id: burgId, culture: burg.culture }, () =>
-          Names.getCultureShort(burg.culture!)
-        );
+        this.assignGeneratedName(burg, true);
         burg.feature = cells.f[burg.cell];
         burg.capital = 1;
         burg.tags = [];
@@ -154,20 +153,20 @@ class BurgModule {
 
           const burgId = burgs.length;
           const culture = cells.culture[cell];
-          const name = Names.generate({ entity: "burg", id: burgId, culture }, () => Names.getCulture(culture));
           const feature = cells.f[cell];
-          burgs.push({
+          const burg: Burg = {
             cell,
             x,
             y,
             i: burgId,
             state: 0,
             culture,
-            name,
             feature,
             capital: 0,
             tags: []
-          });
+          };
+          this.assignGeneratedName(burg);
+          burgs.push(burg);
           added++;
           cells.burg[cell] = burgId;
         }
@@ -197,6 +196,14 @@ class BurgModule {
       if (isAutoBurgLimit()) return rn(populatedCells.length / 5 / (grid.points.length / 10000) ** 0.8);
       return Math.min(options.generation.burgs.limit, populatedCells.length);
     }
+  }
+
+  private assignGeneratedName(burg: Burg, short = false): void {
+    const culture = burg.culture!;
+    const result = Names.resolveResourceName({ entity: "burg", id: burg.i, culture });
+    burg.name =
+      result.kind === "legacy" ? (short ? Names.getCultureShort(culture) : Names.getCulture(culture)) : result.name;
+    if (result.kind === "generated" || result.kind === "legacy") markGeneratedBurgName(burg);
   }
 
   getType(cellId: number, port?: number): CultureType {
@@ -807,12 +814,12 @@ class BurgModule {
       i: burgId,
       state: cells.state[cellId],
       culture,
-      name: Names.generate({ entity: "burg", id: burgId, culture }, () => Names.getCulture(culture)),
       feature: cells.f[cellId],
       capital: 0,
       port: 0,
       tags: []
     };
+    this.assignGeneratedName(burg);
     this.definePopulation(burg);
     this.defineEmblem(burg);
     this.defineFeatures(burg);
@@ -909,8 +916,9 @@ class BurgModule {
       }
 
       const culture = cells.culture[cell];
-      const name = Names.generate({ entity: "burg", id, culture }, () => Names.getCulture(culture));
-      newBurgs.push({ cell, x, y, state: stateId, i: id, culture, name, capital, feature: cells.f[cell] });
+      const burg: Burg = { cell, x, y, state: stateId, i: id, culture, capital, feature: cells.f[cell] };
+      this.assignGeneratedName(burg);
+      newBurgs.push(burg);
       burgsTree.add([x, y]);
       cells.burg[cell] = id;
     }
@@ -950,6 +958,7 @@ class BurgModule {
     const burg = pack.burgs[burgId];
     if (!burg || burg.removed) throw new Error(`Burg ${burgId} does not exist`);
     burg.name = requireName(name);
+    markManualBurgName(burg);
     if (burg.label?.text !== undefined) burg.label.text = burg.name;
   }
 

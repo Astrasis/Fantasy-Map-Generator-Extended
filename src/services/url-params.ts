@@ -3,6 +3,7 @@
 import { leastIndex, select } from "d3";
 import type { GenerationConfig } from "@/app/lifecycle";
 import { Controllers } from "@/controllers";
+import { markManualBurgName } from "@/model/political/burg-name-origin";
 import type { Burg } from "@/model/political/burgs-generator";
 import { Layers } from "@/renderers/layers";
 import { Services } from "@/services";
@@ -148,14 +149,19 @@ function findBurgForMFCG(params: URLSearchParams): void {
 
   const burg = burgs[burgId];
   for (const [key, value] of new URL(document.referrer).searchParams) {
-    if (key === "name") burg.name = value;
-    else if (key === "size") burg.population = +value;
+    if (key === "name") {
+      burg.name = value;
+      markManualBurgName(burg);
+    } else if (key === "size") burg.population = +value;
     else if (key === "seed") burg.MFCG = value;
     else if (key === "shantytown") burg.shanty = +value;
     else (burg as unknown as Record<string, unknown>)[key] = +value;
   }
   const name = params.get("name");
-  if (name && name !== "null") burg.name = name;
+  if (name && name !== "null") {
+    burg.name = name;
+    markManualBurgName(burg);
+  }
 
   // highlight the renamed label until the user notices it
   const label = select<SVGTextElement, unknown>(`#labels [data-label-type='burg'][data-id='${burgId}']`);
