@@ -541,11 +541,12 @@ function regenerateNames(): void {
   // regenerate across the full filtered set (all pages), not just the visible page
   for (const b of getFilteredBurgs()) {
     if (b.lock) continue;
-    Burgs.rename(
-      b.i,
-      Names.generate({ entity: "burg", id: b.i, culture: b.culture }, () => Names.getCulture(b.culture!))
-    );
-    markGeneratedBurgName(b);
+    const result = Names.resolveResourceName({ entity: "burg", id: b.i, culture: b.culture });
+    if (result.kind === "preserved") continue;
+    const name = result.kind === "legacy" ? Names.getCulture(b.culture!) : result.name;
+    if (!name.trim()) continue;
+    Burgs.rename(b.i, name);
+    if (result.kind === "generated" || result.kind === "legacy") markGeneratedBurgName(b);
   }
 
   burgsTable.refresh();

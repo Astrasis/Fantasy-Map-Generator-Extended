@@ -4,6 +4,7 @@ import { Change } from "@/controllers/assistant/change";
 import { World } from "@/controllers/assistant/world";
 import { Routes } from "@/model/economy/routes-generator";
 import { Pack } from "@/model/graph/pack-generator";
+import { Cultures } from "@/model/society/cultures-generator";
 import { Names } from "@/model/society/names-generator";
 import { Population } from "@/model/society/population-generator";
 import { defaultTextSettings } from "@/model/text-resources/schema";
@@ -34,6 +35,7 @@ beforeEach(() => {
       routes: {}
     },
     states: [{ i: 0 }],
+    religions: [{ i: 0 }],
     provinces: [],
     markets: [],
     rivers: []
@@ -136,5 +138,23 @@ it("keeps assistant previews on draft identities and marks replayed assistant re
   expect(burgNameOrigin(burg)).toBe("manual");
   change.writeTo(live, "before");
   expect(burg.name).toBe("Vel");
+  expect(burgNameOrigin(burg)).toBe("manual");
+});
+
+it("preserves burg object identity and manual provenance when Cultures.regenerate updates burg cultures", () => {
+  const burg = { i: 1, cell: 2, x: 500, y: 10, name: "Handcrafted", culture: 1 };
+  pack.burgs.push(burg);
+  pack.cells.culture[2] = 3;
+  Burgs.rename(1, "Handcrafted");
+  expect(burgNameOrigin(burg)).toBe("manual");
+
+  vi.spyOn(Cultures, "generate").mockImplementation(() => {});
+  vi.spyOn(Cultures, "expand").mockImplementation(() => {});
+  const originalArray = pack.burgs;
+  Cultures.regenerate();
+
+  expect(pack.burgs).toBe(originalArray);
+  expect(pack.burgs[1]).toBe(burg);
+  expect(burg.culture).toBe(3);
   expect(burgNameOrigin(burg)).toBe("manual");
 });

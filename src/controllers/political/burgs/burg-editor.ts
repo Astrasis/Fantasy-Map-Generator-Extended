@@ -368,15 +368,21 @@ function changeName(): void {
   Layers.draw("labels");
 }
 
+function applyGeneratedName(burg: Burg, fallback: () => string): void {
+  const result = Names.resolveResourceName({ entity: "burg", id: burg.i, culture: burg.culture });
+  if (result.kind === "preserved") {
+    ensureEl<HTMLInputElement>("burgName").value = result.name;
+    return;
+  }
+  const name = result.kind === "legacy" ? fallback() : result.name;
+  ensureEl<HTMLInputElement>("burgName").value = name;
+  changeName();
+  if (name.trim() && (result.kind === "generated" || result.kind === "legacy")) markGeneratedBurgName(burg);
+}
+
 function generateNameRandom(): void {
   const base = rand(Names.nameBases.length - 1);
-  const id = getSelectedId();
-  ensureEl<HTMLInputElement>("burgName").value = Names.generate(
-    { entity: "burg", id, culture: pack.burgs[id].culture },
-    () => Names.getBase(base)
-  );
-  changeName();
-  markGeneratedBurgName(pack.burgs[id]);
+  applyGeneratedName(pack.burgs[getSelectedId()], () => Names.getBase(base));
 }
 
 function changeGroup(this: HTMLSelectElement): void {
@@ -396,13 +402,9 @@ function changeCulture(this: HTMLSelectElement): void {
 }
 
 function generateNameCulture(): void {
-  const id = getSelectedId();
-  const culture = pack.burgs[id].culture!;
-  ensureEl<HTMLInputElement>("burgName").value = Names.generate({ entity: "burg", id, culture }, () =>
-    Names.getCulture(culture)
-  );
-  changeName();
-  markGeneratedBurgName(pack.burgs[id]);
+  const burg = pack.burgs[getSelectedId()];
+  const culture = burg.culture!;
+  applyGeneratedName(burg, () => Names.getCulture(culture));
 }
 
 function changePopulation(): void {
