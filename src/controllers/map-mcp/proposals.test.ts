@@ -5,6 +5,7 @@ import { type Burg, Burgs } from "@/model/political/burgs-generator";
 import { MapText } from "@/model/text-resources/resources";
 import { defaultTextSettings, resourcePackSchema } from "@/model/text-resources/schema";
 import { Layers } from "@/renderers/layers";
+import { isProposalResult, isQueryResult } from "@/utils/map-mcp-protocol";
 import { McpProposals } from "./proposals";
 import { executeQuery, readWorld } from "./snapshot";
 
@@ -309,4 +310,241 @@ it("supports partial exhaustion without failing earlier targets, onlyGenerated o
     changes: [],
     skipped: [{ id: "burg:3", name: "Imported Old Town", op: "rename_burgs_by_style", reason: "unknown" }]
   });
+});
+
+it("enforces protocol limits, rejects duplicate rename collisions before storing, supports atomic swaps, and reconciles net no-ops", () => {
+  const proposals = new McpProposals();
+
+  // 1. State population > 1 billion in overview stays valid under isQueryResult:
+  options.map.units.population = { scale: 100_000, urbanization: { rate: 1, density: 10 } };
+  pack.states[1].rural = 15_000;
+  pack.states[1].urban = 0;
+  const bigOverview = executeQuery(
+    readWorld()!,
+    { kind: "query", scope: "overview" },
+    [],
+    id => proposals.resolveSelection("s1", id),
+    ids => proposals.freezeSelection("s1", readWorld()!, ids)
+  );
+  expect(isQueryResult(bigOverview)).toBe(true);
+  if ("error" in bigOverview || bigOverview.scope !== "overview") throw new Error("Expected overview");
+  expect(bigOverview.states[0].population).toBe(1_500_000_000);
+
+  // 2. Rounding-to-same-raw population and intra-batch cancellation return NO_CHANGE (not UNSUPPORTED_VALUE):
+  pack.burgs[1].population = 0.1235;
+  expect(
+    proposals.handle(
+      "s1",
+      {
+        kind: "propose",
+        requestId: "round-noop",
+        operations: [{ kind: "set_burg_population", id: "burg:1", people: 12351 }]
+      },
+      []
+    )
+  ).toEqual({ error: "NO_CHANGE" });
+  expect(
+    proposals.handle(
+      "s1",
+      {
+        kind: "propose",
+        requestId: "cancel-noop",
+        operations: [
+          { kind: "rename_burg", id: "burg:1", name: "TempName" },
+          { kind: "rename_burg", id: "burg:1", name: "Alder" }
+        ]
+      },
+      []
+    )
+  ).toEqual({ error: "NO_CHANGE" });
+
+  // 3. Duplicate rename_burg is rejected BEFORE creating a born-dead stale draft:
+  expect(
+    proposals.handle(
+      "s1",
+      {
+        kind: "propose",
+        requestId: "dup-rename",
+        operations: [{ kind: "rename_burg", id: "burg:1", name: "Harbor" }]
+      },
+      []
+    )
+  ).toEqual({ error: "UNSUPPORTED_VALUE" });
+  expect(proposals.list()).toHaveLength(0);
+
+  // 4. Atomic name swap between two burgs succeeds and round-trips apply/undo/redo:
+  const swap = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "swap-names",
+      operations: [
+        { kind: "rename_burg", id: "burg:1", name: "Harbor" },
+        { kind: "rename_burg", id: "burg:2", name: "Alder" }
+      ]
+    },
+    []
+  );
+  expect(isProposalResult(swap)).toBe(true);
+  if ("error" in swap) throw new Error(swap.error);
+  expect(swap.status).toBe("pending");
+  expect(proposals.act(swap.proposalId, "apply")).toMatchObject({ status: "applied" });
+  expect([pack.burgs[1].name, pack.burgs[2].name]).toEqual(["Harbor", "Alder"]);
+  expect(proposals.act(swap.proposalId, "undo")).toMatchObject({ status: "undone" });
+  expect([pack.burgs[1].name, pack.burgs[2].name]).toEqual(["Alder", "Harbor"]);
+
+  // 5. Custom lexicon generating an 85-char name passes isProposalResult:
+  const longName = "城".repeat(85);
+  MapText.install(
+    resourcePackSchema.parse({
+      format: "fmg-text-resources",
+      version: 1,
+      id: "custom.long",
+      name: "Long Names",
+      language: "zh-CN",
+      lexicons: [
+        {
+          id: "custom.long.burg",
+          name: "Long Pool",
+          language: "zh-CN",
+          entities: ["burg"],
+          min: 1,
+          max: 90,
+          samples: [longName],
+          strategies: [{ kind: "sample" }]
+        }
+      ]
+    })
+  );
+  const longDraft = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "long-85",
+      operations: [{ kind: "rename_burgs_by_style", lexiconId: "custom.long.burg", ids: ["burg:3"] }]
+    },
+    []
+  );
+  expect(isProposalResult(longDraft)).toBe(true);
+  if ("error" in longDraft) throw new Error(longDraft.error);
+  expect(longDraft.changes[0].after).toBe(longName);
+
+  // 6. Ref-counted usedNames prevents reusing a still-occupied duplicate name in the same batch:
+  pack.burgs[1].name = "TwinTown";
+  pack.burgs[2].name = "TwinTown";
+  MapText.install(
+    resourcePackSchema.parse({
+      format: "fmg-text-resources",
+      version: 1,
+      id: "custom.twin",
+      name: "Twin Test",
+      language: "zh-CN",
+      lexicons: [
+        {
+          id: "custom.twin.burg",
+          name: "Twin Pool",
+          language: "zh-CN",
+          entities: ["burg"],
+          samples: ["TwinTown", "FreshTown"],
+          strategies: [{ kind: "sample" }]
+        }
+      ]
+    })
+  );
+  const twinDraft = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "twin-refcount",
+      operations: [
+        { kind: "rename_burg", id: "burg:1", name: "UniqueOne", allowManual: true },
+        { kind: "rename_burgs_by_style", lexiconId: "custom.twin.burg", ids: ["burg:3"] }
+      ]
+    },
+    []
+  );
+  expect(isProposalResult(twinDraft)).toBe(true);
+  if ("error" in twinDraft) throw new Error(twinDraft.error);
+  expect(twinDraft.status).toBe("pending");
+  expect(twinDraft.changes.find(item => item.id === "burg:3")?.after).toBe("FreshTown");
+
+  // 7. Skipped overflow (> 200 distinct skips) fails with CAPACITY without storing an invalid draft:
+  const lockedBurgs: Burg[] = [0 as unknown as Burg];
+  for (let i = 1; i <= 210; i++) {
+    lockedBurgs.push(makeBurg(i, `Locked${i}`, { lock: true }));
+  }
+  pack.burgs = lockedBurgs;
+  const countBefore = proposals.list().length;
+  const overflow = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "skip-overflow",
+      operations: [
+        {
+          kind: "rename_burgs_by_style",
+          lexiconId: "zh.jiangnan.burg",
+          ids: Array.from({ length: 70 }, (_, i) => `burg:${i + 1}`)
+        },
+        {
+          kind: "rename_burgs_by_style",
+          lexiconId: "zh.jiangnan.burg",
+          ids: Array.from({ length: 70 }, (_, i) => `burg:${i + 71}`)
+        },
+        {
+          kind: "rename_burgs_by_style",
+          lexiconId: "zh.jiangnan.burg",
+          ids: Array.from({ length: 70 }, (_, i) => `burg:${i + 141}`)
+        }
+      ]
+    },
+    []
+  );
+  expect(overflow).toEqual({ error: "CAPACITY" });
+  expect(proposals.list()).toHaveLength(countBefore);
+});
+
+it("still allows undoing an applied style rename after its source lexicon is modified or disabled", () => {
+  const proposals = new McpProposals();
+  const originalName = pack.burgs[1].name;
+
+  const appliedDraft = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "style-undo-after-lexicon-change",
+      operations: [{ kind: "rename_burgs_by_style", lexiconId: "custom.small", ids: ["burg:1"] }]
+    },
+    []
+  );
+  if ("error" in appliedDraft) throw new Error(appliedDraft.error);
+  expect(proposals.act(appliedDraft.proposalId, "apply")).toMatchObject({ status: "applied" });
+  const renamed = pack.burgs[1].name;
+  expect(renamed).not.toBe(originalName);
+
+  const pendingDraft = proposals.handle(
+    "s1",
+    {
+      kind: "propose",
+      requestId: "style-pending-before-lexicon-change",
+      operations: [{ kind: "rename_burgs_by_style", lexiconId: "custom.small", ids: ["burg:2"] }]
+    },
+    []
+  );
+  if ("error" in pendingDraft) throw new Error(pendingDraft.error);
+
+  // Disabling the source pack invalidates the pending draft, but must NOT block undoing the applied rename:
+  MapText.settings.disabled.push("custom.pack");
+  expect(proposals.handle("s1", { kind: "status", proposalId: pendingDraft.proposalId }, [])).toMatchObject({
+    status: "stale"
+  });
+  expect(proposals.handle("s1", { kind: "status", proposalId: appliedDraft.proposalId }, [])).toMatchObject({
+    status: "applied"
+  });
+
+  const undone = proposals.act(appliedDraft.proposalId, "undo");
+  expect(undone).toMatchObject({ status: "stale" });
+  expect(pack.burgs[1].name).toBe(originalName);
+  expect(burgNameOrigin(pack.burgs[1])).toBe("generated");
+  expect(proposals.act(appliedDraft.proposalId, "redo")).toEqual({ error: "STALE_PROPOSAL" });
 });

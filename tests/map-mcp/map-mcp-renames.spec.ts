@@ -21,7 +21,12 @@ async function pair(page: Page, agent: Agent, allowProposals: boolean) {
   const panel = await openMcpPanel(page);
   const consent = panel.locator("#mapMcpAllowProposals");
   if (allowProposals) await consent.check();
-  await approvePairing(page, code);
+  const status = await approvePairing(page, code);
+  await expect(status).toHaveText(
+    allowProposals
+      ? "External client can submit change proposals for your review."
+      : "External client is connected in read-only mode."
+  );
   const paired = await agent("context");
   expect(paired.status).toBe(200);
   return String(paired.data.sessionId);

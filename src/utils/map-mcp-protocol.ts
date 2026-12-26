@@ -2,6 +2,8 @@ export const MAX_QUERY_LIMIT = 100;
 export const DEFAULT_QUERY_LIMIT = 50;
 export const MAX_PROPOSAL_OPERATIONS = 100;
 export const MAX_PROPOSAL_TARGETS = 100;
+export const MAX_PROPOSAL_SKIPS = MAX_PROPOSAL_TARGETS * 2;
+export const MAX_BURG_NAME_LENGTH = 100;
 
 const SCOPES = ["burgs", "selection", "overview"] as const;
 const ORIGINS = ["generated", "manual", "unknown"] as const;
@@ -365,7 +367,7 @@ export function isProposalOperation(value: unknown): value is ProposalOperation 
     return (
       exactKeys(value, ["kind", "id", "name"], ["allowManual", "allowCustomLabel"]) &&
       isBurgId(value.id) &&
-      isCleanText(value.name, 80) &&
+      isCleanText(value.name, MAX_BURG_NAME_LENGTH) &&
       isOptionalBoolean(value.allowManual) &&
       isOptionalBoolean(value.allowCustomLabel)
     );
@@ -420,7 +422,7 @@ function isStateSummary(value: unknown): value is StateSummary {
     isCultureId(value.cultureId) &&
     (value.capitalId === null || isBurgId(value.capitalId)) &&
     isNonNegativeInt(value.burgs) &&
-    isNonNegativeInt(value.population)
+    isNonNegativeInt(value.population, Number.MAX_SAFE_INTEGER)
   );
 }
 
@@ -485,7 +487,7 @@ function isChangeItem(value: unknown): value is ProposalChangeItem {
   if (value.field === "population") {
     return isNonNegativeInt(value.before) && isNonNegativeInt(value.after);
   }
-  return value.field === "name" && typeof value.before === "string" && isCleanText(value.after, 80);
+  return value.field === "name" && typeof value.before === "string" && isCleanText(value.after, MAX_BURG_NAME_LENGTH);
 }
 
 function isSkipItem(value: unknown): value is ProposalSkipItem {
@@ -513,7 +515,7 @@ export function isProposalResult(value: unknown): value is ProposalResult {
     value.changes.length <= MAX_PROPOSAL_TARGETS * 2 &&
     value.changes.every(isChangeItem) &&
     Array.isArray(value.skipped) &&
-    value.skipped.length <= MAX_PROPOSAL_TARGETS * 2 &&
+    value.skipped.length <= MAX_PROPOSAL_SKIPS &&
     value.skipped.every(isSkipItem) &&
     (value.status === "unchanged" ? value.changes.length === 0 : value.changes.length > 0)
   );

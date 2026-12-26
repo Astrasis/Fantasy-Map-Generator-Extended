@@ -156,6 +156,9 @@ function readOverview(world: MapWorld): Extract<QueryResult, { scope: "overview"
     if (!state || !Number.isSafeInteger(state.i) || state.i <= 0 || state.removed) return [];
     const cultureNum = Number.isSafeInteger(state.culture) && (state.culture ?? 0) >= 0 ? (state.culture ?? 0) : 0;
     const capitalNum = Number.isSafeInteger(state.capital) && (state.capital ?? 0) > 0 ? state.capital! : 0;
+    const rawPop = getPeople(state.rural ?? 0, state.urban ?? 0);
+    const population =
+      Number.isFinite(rawPop) && rawPop >= 0 ? Math.min(Math.round(rawPop), Number.MAX_SAFE_INTEGER) : 0;
     return [
       {
         id: `state:${state.i}`,
@@ -165,7 +168,7 @@ function readOverview(world: MapWorld): Extract<QueryResult, { scope: "overview"
         cultureId: `culture:${cultureNum}`,
         capitalId: isLivingBurg(world, capitalNum) ? `burg:${capitalNum}` : null,
         burgs: Number.isSafeInteger(state.burgs) && (state.burgs ?? 0) >= 0 ? (state.burgs ?? 0) : 0,
-        population: Math.max(0, getPeople(state.rural ?? 0, state.urban ?? 0))
+        population
       }
     ];
   });

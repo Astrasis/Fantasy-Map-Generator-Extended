@@ -499,6 +499,8 @@ async function finalizeHeightmap(): Promise<void> {
   }
 
   const mode = ensureEl("heightmapEditMode").innerHTML;
+  const rebuildsWorld = mode === "erase" || mode === "risk";
+  if (rebuildsWorld) window.dispatchEvent(new Event("map:changing"));
 
   try {
     if (mode === "erase") await regenerateErasedData();
@@ -509,6 +511,8 @@ async function finalizeHeightmap(): Promise<void> {
     log.error(error);
     const failed = t("Failed to apply the edited heightmap: {{error}}", { error: (error as Error).message });
     tip(mode === "risk" ? sentences(failed, t("The map is unchanged")) : failed, false, "error", 6000);
+  } finally {
+    if (rebuildsWorld) window.dispatchEvent(new Event("map:change-ended"));
   }
 
   select<SVGElement, unknown>("#viewbox").selectAll("#heights").remove();

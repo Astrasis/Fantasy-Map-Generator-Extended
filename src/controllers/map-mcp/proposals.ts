@@ -7,6 +7,8 @@ import { generateLexiconName } from "@/model/text-resources/name-engine";
 import type { Lexicon } from "@/model/text-resources/schema";
 import type { Proposal } from "@/services/assistant/chats";
 import {
+  MAX_BURG_NAME_LENGTH,
+  MAX_PROPOSAL_SKIPS,
   MAX_PROPOSAL_TARGETS,
   type ProposalChangeItem,
   type ProposalError,
@@ -17,6 +19,7 @@ import {
   type ProposeCommand
 } from "@/utils/map-mcp-protocol";
 import { findEl } from "@/utils/node-utils";
+import { rn } from "@/utils/number-utils";
 import { availableBurgLexicons, burgPeople, isLivingBurg, type MapWorld, readWorld, sameWorld } from "./snapshot";
 
 const MAX_SELECTIONS = 50;
@@ -135,9 +138,37 @@ export class McpProposals {
       return touchedIds.length <= MAX_PROPOSAL_TARGETS;
     };
     const skipped: ProposalSkipItem[] = [];
+    const skippedKeys = new Set<string>();
+    const recordSkip = (item: ProposalSkipItem): boolean => {
+      const key = `${item.id}\0${item.op}\0${item.reason}`;
+      if (skippedKeys.has(key)) return true;
+      if (skipped.length >= MAX_PROPOSAL_SKIPS) return false;
+      skippedKeys.add(key);
+      skipped.push(item);
+      return true;
+    };
     const lexiconsSnapshot = new Map<string, string>();
-    const usedNames = new Set(livingBurgNames(world));
-    let styleExhaustedCount = 0;
+    const usedCounts = new Map<string, number>();
+    const usedNames = new Set<string>();
+    for (const key of livingBurgNames(world)) {
+      usedCounts.set(key, (usedCounts.get(key) ?? 0) + 1);
+      usedNames.add(key);
+    }
+    const releaseName = (name: string): void => {
+      const key = nameKey(name);
+      const next = (usedCounts.get(key) ?? 0) - 1;
+      if (next > 0) usedCounts.set(key, next);
+      else {
+        usedCounts.delete(key);
+        usedNames.delete(key);
+      }
+    };
+    const claimName = (name: string): void => {
+      const key = nameKey(name);
+      usedCounts.set(key, (usedCounts.get(key) ?? 0) + 1);
+      usedNames.add(key);
+    };
+    const rawPopFor = (people: number) => rn(people / scale / urbanization.rate, 4);
 
     for (const [opIndex, op] of command.operations.entries()) {
       if (op.kind === "set_burg_population") {
@@ -145,12 +176,14 @@ export class McpProposals {
         const burg = isLivingBurg(world, id);
         if (!burg) return { error: "NOT_FOUND" };
         if (burg.lock) {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "locked" });
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "locked" })) return { error: "CAPACITY" };
           continue;
         }
         const currentPeople = plannedPop.get(id) ?? burgPeople(world, burg.population ?? 0);
-        if (currentPeople === op.people) {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "unchanged" });
+        const currentRaw = plannedPop.has(id) ? rawPopFor(plannedPop.get(id)!) : (burg.population ?? 0);
+        if (currentPeople === op.people || rawPopFor(op.people) === currentRaw) {
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "unchanged" }))
+            return { error: "CAPACITY" };
           continue;
         }
         if (!rememberBurg(id)) return { error: "CAPACITY" };
@@ -163,27 +196,28 @@ export class McpProposals {
         const burg = isLivingBurg(world, id);
         if (!burg) return { error: "NOT_FOUND" };
         const cleanName = op.name.normalize("NFC").trim();
-        if (!cleanName || cleanName.length > 80) return { error: "UNSUPPORTED_VALUE" };
+        if (!cleanName || cleanName.length > MAX_BURG_NAME_LENGTH) return { error: "UNSUPPORTED_VALUE" };
         const currentName = plannedName.get(id)?.after ?? burg.name;
         if (cleanName === currentName) {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "unchanged" });
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "unchanged" }))
+            return { error: "CAPACITY" };
           continue;
         }
         if (burg.lock) {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "locked" });
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "locked" })) return { error: "CAPACITY" };
           continue;
         }
         if (!op.allowManual && burgNameOrigin(burg) === "manual") {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "manual" });
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "manual" })) return { error: "CAPACITY" };
           continue;
         }
         if (!op.allowCustomLabel && burg.label?.text !== undefined && burg.label.text !== burg.name) {
-          skipped.push({ id: op.id, name: burg.name, op: op.kind, reason: "label" });
+          if (!recordSkip({ id: op.id, name: burg.name, op: op.kind, reason: "label" })) return { error: "CAPACITY" };
           continue;
         }
         if (!rememberBurg(id)) return { error: "CAPACITY" };
-        usedNames.delete(nameKey(currentName));
-        usedNames.add(nameKey(cleanName));
+        releaseName(currentName);
+        claimName(cleanName);
         plannedName.set(id, { after: cleanName, originAfter: "manual" });
         continue;
       }
@@ -215,7 +249,7 @@ export class McpProposals {
       if (targetIds.length > MAX_PROPOSAL_TARGETS) return { error: "CAPACITY" };
 
       const random = Alea(world.map.seed, lexicon.id, targetIds.join(","), String(nextNumber), String(opIndex));
-      const uniqueLexicon = { ...lexicon, unique: true };
+      const uniqueLexicon = { ...lexicon, unique: true, max: Math.min(lexicon.max, MAX_BURG_NAME_LENGTH) };
       const legacy = (base: number, min?: number, max?: number, rng?: () => number) =>
         Names.getBase(base, min, max, undefined, rng);
 
@@ -224,38 +258,67 @@ export class McpProposals {
         if (!burg) return { error: "STALE_PROPOSAL" };
         const key = `burg:${id}`;
         if (burg.lock) {
-          skipped.push({ id: key, name: burg.name, op: op.kind, reason: "locked" });
+          if (!recordSkip({ id: key, name: burg.name, op: op.kind, reason: "locked" })) return { error: "CAPACITY" };
           continue;
         }
         const origin = burgNameOrigin(burg);
         if (!op.allowManual && origin === "manual") {
-          skipped.push({ id: key, name: burg.name, op: op.kind, reason: "manual" });
+          if (!recordSkip({ id: key, name: burg.name, op: op.kind, reason: "manual" })) return { error: "CAPACITY" };
           continue;
         }
         if (op.onlyGenerated && origin === "unknown") {
-          skipped.push({ id: key, name: burg.name, op: op.kind, reason: "unknown" });
+          if (!recordSkip({ id: key, name: burg.name, op: op.kind, reason: "unknown" })) return { error: "CAPACITY" };
           continue;
         }
         if (!op.allowCustomLabel && burg.label?.text !== undefined && burg.label.text !== burg.name) {
-          skipped.push({ id: key, name: burg.name, op: op.kind, reason: "label" });
+          if (!recordSkip({ id: key, name: burg.name, op: op.kind, reason: "label" })) return { error: "CAPACITY" };
           continue;
         }
         const after = generateLexiconName(uniqueLexicon, random, usedNames, legacy);
-        if (after === undefined) {
-          styleExhaustedCount++;
-          skipped.push({ id: key, name: burg.name, op: op.kind, reason: "exhausted" });
+        if (after === undefined || after.length > MAX_BURG_NAME_LENGTH) {
+          if (after !== undefined && !usedCounts.has(nameKey(after))) usedNames.delete(nameKey(after));
+          if (!recordSkip({ id: key, name: burg.name, op: op.kind, reason: "exhausted" })) return { error: "CAPACITY" };
           continue;
         }
         if (!rememberBurg(id)) return { error: "CAPACITY" };
         const prev = plannedName.get(id)?.after ?? burg.name;
-        if (nameKey(prev) !== nameKey(after)) usedNames.delete(nameKey(prev));
-        usedNames.add(nameKey(after));
+        releaseName(prev);
+        claimName(after);
         plannedName.set(id, { after, originAfter: "generated" });
       }
     }
 
+    for (const id of [...plannedPop.keys()]) {
+      const burg = isLivingBurg(world, id)!;
+      if (rawPopFor(plannedPop.get(id)!) === (burg.population ?? 0)) {
+        plannedPop.delete(id);
+        if (!recordSkip({ id: `burg:${id}`, name: burg.name, op: "set_burg_population", reason: "unchanged" })) {
+          return { error: "CAPACITY" };
+        }
+      }
+    }
+    for (const id of [...plannedName.keys()]) {
+      const burg = isLivingBurg(world, id)!;
+      if (plannedName.get(id)!.after === burg.name) {
+        plannedName.delete(id);
+        if (!recordSkip({ id: `burg:${id}`, name: burg.name, op: "rename_burg", reason: "unchanged" })) {
+          return { error: "CAPACITY" };
+        }
+      }
+    }
+
+    const activeIds = touchedIds.filter(id => plannedPop.has(id) || plannedName.has(id));
+    if (plannedName.size > 0) {
+      const finalUsed = new Set(livingBurgNames(world, new Set(plannedName.keys())));
+      for (const { after } of plannedName.values()) {
+        const key = nameKey(after);
+        if (finalUsed.has(key)) return { error: "UNSUPPORTED_VALUE" };
+        finalUsed.add(key);
+      }
+    }
+
     const assistantOps: { op: string; args: unknown[] }[] = [];
-    for (const id of touchedIds) {
+    for (const id of activeIds) {
       const pop = plannedPop.get(id);
       if (pop !== undefined) assistantOps.push({ op: "Burgs.setPopulation", args: [id, pop] });
       const rename = plannedName.get(id);
@@ -265,7 +328,7 @@ export class McpProposals {
     const summary = command.summary?.trim() || defaultSummary(plannedPop.size, plannedName.size);
 
     if (!assistantOps.length) {
-      if (styleExhaustedCount > 0 && styleExhaustedCount === skipped.length) return { error: "NAMES_EXHAUSTED" };
+      if (skipped.length > 0 && skipped.every(item => item.reason === "exhausted")) return { error: "NAMES_EXHAUSTED" };
       if (skipped.length > 0 && skipped.every(item => item.reason === "unchanged")) return { error: "NO_CHANGE" };
       const proposalId = `proposal-${++this.#draftSeq}`;
       const unchangedDraft: StoredDraft = {
@@ -290,7 +353,7 @@ export class McpProposals {
 
     const checks: BurgCheck[] = [];
     const changes: ProposalChangeItem[] = [];
-    for (const id of touchedIds) {
+    for (const id of activeIds) {
       const burg = isLivingBurg(world, id)!;
       const key = `burg:${id}`;
       const check: BurgCheck = { id, burg };
@@ -407,9 +470,11 @@ export class McpProposals {
     const { scale, urbanization } = current!.map.units.population;
     const expectsAfter = action === "undo";
 
-    for (const [lexiconId, expected] of draft.lexiconsSnapshot) {
-      const lexicon = availableBurgLexicons().find(entry => entry.id === lexiconId);
-      if (!lexicon || lexiconSettingsKey(lexicon) !== expected) return "STALE_PROPOSAL";
+    if (!expectsAfter) {
+      for (const [lexiconId, expected] of draft.lexiconsSnapshot) {
+        const lexicon = availableBurgLexicons().find(entry => entry.id === lexiconId);
+        if (!lexicon || lexiconSettingsKey(lexicon) !== expected) return "STALE_PROPOSAL";
+      }
     }
 
     const renameTargets = new Set<number>();

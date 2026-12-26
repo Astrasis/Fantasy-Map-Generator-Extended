@@ -88,7 +88,7 @@ export class MapMcpConnection {
     if (this.#session) return "paired";
     if (this.#pairing) return this.#pairing.cancelled ? "disconnecting" : "pairing";
     if (this.#revoking) return "disconnecting";
-    if (!this.#active || this.#mapChanges > 0 || !sameWorld(this.#world, readWorld())) return "unavailable";
+    if (!this.#active || this.#mapChanges > 0 || !this.#syncWorld()) return "unavailable";
     return this.#failed ? "failed" : "disconnected";
   }
 
@@ -101,8 +101,8 @@ export class MapMcpConnection {
   }
 
   get selectedBurgs() {
-    this.#forgetReplacedWorld();
-    return this.#world ? this.#selection.list(this.#world.burgs) : [];
+    const world = this.#syncWorld();
+    return world ? this.#selection.list(world.burgs) : [];
   }
 
   addOpenBurg(): SelectionResult {
@@ -123,12 +123,10 @@ export class MapMcpConnection {
   }
 
   get proposals(): ProposalView[] {
-    this.#forgetReplacedWorld();
-    return this.#active && this.#world && this.#mapChanges === 0 ? this.#proposals.list() : [];
+    return this.#active && this.#mapChanges === 0 && this.#syncWorld() ? this.#proposals.list() : [];
   }
 
   act(proposalId: string, action: "apply" | "discard" | "undo" | "redo"): ProposalResult {
-    this.#forgetReplacedWorld();
     if (!this.#world || !this.#isCurrent(this.#world)) return { error: "MAP_BUSY" };
     return this.#proposals.act(proposalId, action);
   }
@@ -197,15 +195,27 @@ export class MapMcpConnection {
   }
 
   #isCurrent(world: MapWorld): boolean {
-    return this.#active && this.#mapChanges === 0 && sameWorld(world, this.#world) && sameWorld(world, readWorld());
+    const current = this.#syncWorld();
+    return Boolean(this.#active && this.#mapChanges === 0 && current && world.map === current.map);
   }
 
-  #forgetReplacedWorld(): void {
-    if (!this.#world || sameWorld(this.#world, readWorld())) return;
+  #syncWorld(): MapWorld | null {
+    const current = readWorld();
+    if (!this.#world) return null;
+    if (sameWorld(this.#world, current)) return this.#world;
+    if (current && this.#world.map === current.map) {
+      this.#retireEditor();
+      this.#world = current;
+      if (this.#session && this.#session.world.map === current.map) this.#session.world = current;
+      if (this.#pairing && this.#pairing.world.map === current.map) this.#pairing.world = current;
+      this.#selection.clear();
+      return current;
+    }
     this.#retireEditor();
     this.#world = null;
     this.#proposals.reset();
     this.#selection.clear();
+    return null;
   }
 
   #effectiveSelectionIds(world: MapWorld): number[] {
@@ -216,12 +226,13 @@ export class MapMcpConnection {
   }
 
   async #poll(session: Session): Promise<void> {
-    const { token, controller, world, sessionId } = session;
+    const { token, controller, sessionId } = session;
     try {
-      while (this.#session === session && this.#isCurrent(world)) {
+      while (this.#session === session && this.#isCurrent(session.world)) {
         const poll = await post("poll", {}, token, controller.signal);
-        if (this.#session !== session || !this.#isCurrent(world)) break;
+        if (this.#session !== session || !this.#isCurrent(session.world)) break;
         if (emptyObject(poll)) continue;
+        const world = session.world;
         const request =
           isObject(poll) && Object.hasOwn(poll, "command")
             ? record(poll, "requestId", "command")
@@ -232,8 +243,7 @@ export class MapMcpConnection {
         if (!Object.hasOwn(request, "command")) {
           const selectedIds = this.#selection.list(world.burgs).map(burg => burg.i);
           const snapshot = readSnapshot(world, this.#retiredEditors, selectedIds);
-          const reply = await post("reply", { requestId, snapshot }, token, controller.signal);
-          if (!emptyObject(reply)) throw new Error("Invalid reply response");
+          await sendReply({ requestId, snapshot }, token, controller.signal);
           continue;
         }
 
@@ -254,14 +264,14 @@ export class MapMcpConnection {
             result = { error: "FORBIDDEN" };
           } else {
             result = this.#proposals.handle(sessionId, command, effectiveIds);
-            changedUi = command.kind === "propose" && !("error" in result);
+            changedUi = !("error" in result);
           }
         } else {
           throw new Error("Invalid bridge command");
         }
-        const reply = post("reply", { requestId, result }, token, controller.signal);
+        const reply = sendReply({ requestId, result }, token, controller.signal);
         if (changedUi) this.onChange();
-        if (!emptyObject(await reply)) throw new Error("Invalid reply response");
+        await reply;
       }
     } catch {
       if (this.#session === session) this.#failed = true;
@@ -273,7 +283,7 @@ export class MapMcpConnection {
   #endSession(): void {
     const session = this.#session;
     this.#session = null;
-    this.#forgetReplacedWorld();
+    this.#syncWorld();
     if (session) {
       this.#proposals.disconnect(session.sessionId);
       session.controller.abort();
@@ -321,6 +331,22 @@ function emptyObject(value: unknown): boolean {
   return isObject(value) && Object.keys(value).length === 0;
 }
 
+class BridgeHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Bridge request failed (${status})`);
+  }
+}
+
+async function sendReply(data: object, token: string, signal: AbortSignal): Promise<void> {
+  try {
+    const reply = await post("reply", data, token, signal);
+    if (!emptyObject(reply)) throw new Error("Invalid reply response");
+  } catch (error) {
+    if (error instanceof BridgeHttpError && error.status === 404) return;
+    throw error;
+  }
+}
+
 async function post(
   endpoint: "pair" | "permissions" | "poll" | "reply" | "revoke",
   data: object,
@@ -342,7 +368,8 @@ async function post(
     referrerPolicy: "same-origin",
     keepalive: endpoint === "revoke"
   });
-  if (!response.ok || response.headers.get("Content-Type")?.split(";", 1)[0].trim() !== "application/json")
+  if (!response.ok) throw new BridgeHttpError(response.status);
+  if (response.headers.get("Content-Type")?.split(";", 1)[0].trim() !== "application/json")
     throw new Error("Bridge request failed");
   return response.json();
 }

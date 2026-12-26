@@ -8,6 +8,7 @@ import { stdin, stdout } from "node:process";
 
 // Avoid Node's typeless-package warning when loading the shared .ts module.
 const {
+  MAX_BURG_NAME_LENGTH,
   MAX_PROPOSAL_OPERATIONS,
   MAX_PROPOSAL_TARGETS,
   MAX_QUERY_LIMIT,
@@ -95,7 +96,7 @@ const tools = [
                 properties: {
                   kind: { const: "rename_burg" },
                   id: burgIdSchema,
-                  name: { type: "string", minLength: 1, maxLength: 80 },
+                  name: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
                   allowManual: { type: "boolean" },
                   allowCustomLabel: { type: "boolean" }
                 },

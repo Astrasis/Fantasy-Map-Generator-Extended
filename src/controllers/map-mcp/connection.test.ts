@@ -134,3 +134,76 @@ it("replies to context snapshots and structured queries while hiding activeBurg 
   await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(8));
   expect(postBody(6).snapshot.activeBurg).toBeNull();
 });
+
+it("refreshes on same-map partial burg rebuilds without locking unavailable, updates UI on status, and survives reply 404", async () => {
+  const events = new EventTarget();
+  const onChange = vi.fn();
+  const connection = new MapMcpConnection(events, onChange);
+  event("map:generated", events);
+  expect(connection.status).toBe("disconnected");
+
+  // Same-map partial rebuild (e.g. Burgs.regenerate) replaces pack.burgs without firing map:generated:
+  pack.burgs = [null as never, { ...burg, name: "Rebuilt Burg" }];
+  expect(connection.status).toBe("disconnected");
+
+  const polls = [pending(), pending(), pending(), pending(), pending()];
+  fetchPage
+    .mockResolvedValueOnce(json({ ...pairResponse, allowProposals: true }))
+    .mockReturnValueOnce(polls[0].promise)
+    .mockResolvedValueOnce(json({})) // reply to propose
+    .mockReturnValueOnce(polls[1].promise)
+    .mockResolvedValueOnce(json({})) // reply to status
+    .mockReturnValueOnce(polls[2].promise)
+    .mockResolvedValueOnce(json({ error: "UNKNOWN_REQUEST" }, 404)) // late reply 404 should NOT kill session
+    .mockReturnValueOnce(polls[3].promise)
+    .mockResolvedValueOnce(json({})) // reply to query after second partial rebuild
+    .mockReturnValueOnce(polls[4].promise);
+
+  await connection.pair("ABCDEF12", true);
+  expect(connection.status).toBe("paired");
+
+  // 1. Propose a population edit:
+  polls[0].resolve(
+    json({
+      requestId: "req-propose",
+      command: {
+        kind: "propose",
+        requestId: "p-1",
+        operations: [{ kind: "set_burg_population", id: "burg:1", people: 5000 }]
+      }
+    })
+  );
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(4));
+  expect(postBody(2).result.status).toBe("pending");
+  const changesBeforeStatus = onChange.mock.calls.length;
+
+  // 2. Manual edit makes proposal stale; status query MUST notify UI via onChange:
+  pack.burgs[1].population = 9;
+  polls[1].resolve(
+    json({
+      requestId: "req-status",
+      command: { kind: "status", proposalId: "proposal-1" }
+    })
+  );
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(6));
+  expect(postBody(4).result.status).toBe("stale");
+  expect(onChange.mock.calls.length).toBeGreaterThan(changesBeforeStatus);
+
+  // 3. A 404 UNKNOWN_REQUEST on reply keeps the session paired instead of tearing it down:
+  polls[2].resolve(json({ requestId: "req-late", command: { kind: "query", scope: "burgs" } }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(8));
+  expect(connection.status).toBe("paired");
+
+  // 4. Another partial pack.burgs rebuild while paired serves the new burgs seamlessly:
+  pack.burgs = [null as never, { ...burg, name: "Second Rebuild" }];
+  polls[3].resolve(json({ requestId: "req-after-rebuild", command: { kind: "query", scope: "burgs" } }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(10));
+  expect(postBody(8).result.burgs[0].name).toBe("Second Rebuild");
+  expect(connection.status).toBe("paired");
+
+  // 5. Replacing options.map itself (different map) still invalidates and revokes:
+  fetchPage.mockResolvedValueOnce(json({}));
+  options.map = structuredClone(options.map);
+  polls[4].resolve(json({}));
+  await vi.waitFor(() => expect(connection.status).toBe("unavailable"));
+});
