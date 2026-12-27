@@ -1,11 +1,9 @@
 name: Bug report
 description: Report a problem
-labels: ["pending review"]
-assignees: [Azgaar]
 body:
   - type: markdown
     attributes:
-      value: Search [existing issues](https://github.com/Azgaar/Fantasy-Map-Generator/issues?q=is%3Aissue) before posting. See the [reporting guide](https://github.com/Azgaar/Fantasy-Map-Generator/wiki/Reporting-bugs-and-ideas) for an example. Feature suggestions belong in [Ideas discussions](https://github.com/Azgaar/Fantasy-Map-Generator/discussions/new?category=ideas).
+      value: Search [existing issues](https://github.com/Astrasis/Fantasy-Map-Generator-Extended/issues?q=is%3Aissue) before posting. Please include whether you are using the web version or desktop app (`v1.156.0-ext.*`).
   - type: textarea
     id: description
     attributes:

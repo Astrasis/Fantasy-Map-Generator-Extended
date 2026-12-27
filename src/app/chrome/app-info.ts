@@ -24,9 +24,9 @@ const GUIDES = {
 };
 
 const LINKS = [
-  link("https://github.com/Azgaar/Fantasy-Map-Generator", t("GitHub repository")),
-  link("https://github.com/Azgaar/Fantasy-Map-Generator/blob/master/LICENSE", t("License")),
-  link(`${WIKI}/Changelog`, t("Changelog")),
+  link("https://github.com/Astrasis/Fantasy-Map-Generator-Extended", t("GitHub repository")),
+  link("https://github.com/Astrasis/Fantasy-Map-Generator-Extended/blob/master/LICENSE", t("License")),
+  link("https://github.com/Astrasis/Fantasy-Map-Generator-Extended/releases", t("Changelog")),
   link(`${WIKI}/Hotkeys`, t("Hotkeys")),
   link("https://trello.com/b/7x832DG4/fantasy-map-generator", t("Devboard")),
   `<a href="mailto:azgaar.fmg@yandex.by" target="_blank">${t("Contact Azgaar")}</a>`

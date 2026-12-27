@@ -1,6 +1,6 @@
-# 中文幻想地图生成器：项目交接说明
+# Fantasy Map Generator Extended：项目交接说明
 
-更新日期：2026-12-27。当前工作区为 `C:/Users/stard/Documents/Code/Fantasy-Map-Generator-Chinese`（分支 `dev`），包含中文文本与词库系统，以及已完成 **M0–M3（含 M3-A 多实体与世界观、M3-B 空间候选与编辑）** 的统一 4 工具 Map MCP。
+更新日期：2026-12-28。当前仓库为 `Astrasis/Fantasy-Map-Generator-Extended`（本地工作区 `C:/Users/stard/Documents/Code/Fantasy-Map-Generator-Chinese`，开发分支 `dev`，稳定发布分支 `master`），基于上游 `1.156.0`（本分支发布版本 `1.156.0-ext.1`，`.map` 存档保持纯 `1.156.0` 互通），包含多语言文本与中文词库系统，以及已完成 **M0–M3（含 M3-A 多实体与世界观、M3-B 空间候选与编辑）** 与桌面端内置桥接的统一 4 工具 Map MCP。
 
 ## 1. 当前工作区能力概览
 
@@ -22,8 +22,8 @@
 
 ## 3. 下一步可选方向
 
-1. **原子提交并推送 `origin/dev`**：跟踪 GitHub Actions CI（Linux + Node 24 下的 `unit-tests.yml`、`map-mcp-browser.yml`、`text-resources.yml`）。
-2. **上游同步与桌面安装包验证**：评估同步上游 `upstream/master`（含 `v1.157.0` 变更），并在有 Electron 二进制的环境下实测打包安装包与桌面菜单 MCP 开关。
-3. **真实外部 Agent 端到端联调**：使用 Claude Desktop / Cursor / Pi 实测完整多实体、空间迁城设港与世界观编排工作流。
+1. **推送 `dev` 验证 GitHub Actions 全绿**：确认 `Unit Tests`、`Map MCP Browser`、`Map Text Browsers` 三条工作流全部通过。
+2. **合入 `master` 并发布 `v1.156.0-ext.1`**：在 GitHub 仓库 Settings 开启 Pages（Source: GitHub Actions），合入 `master` 自动部署网页版并构建全平台桌面端 Draft Release（发布时保持正式 Release 不勾 pre-release，以同时兼容网页下载检测与桌面 `ext` 通道自动更新）。
+3. **上游同步与端到端联调**：评估同步上游 `upstream/master`（含 `v1.157.0` 变更），并使用真实外部 MCP 客户端（Claude Desktop / Cursor / Pi）联调多实体与空间编辑流程。
 
 **操作约定：** 不读取或打印连接凭证文件内容；未经明确许可不自动运行 Playwright、不自行执行 `git commit` / `git push` 或终止现有后台地图服务。

@@ -1,7 +1,7 @@
 name: Map Text Browsers
 on:
   push:
-    branches: [dev]
+    branches: [dev, master]
     paths:
       - "src/**"
       - "public/**"

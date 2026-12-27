@@ -1,5 +1,5 @@
-appId: com.azgaar.fantasy-map-generator
-copyright: Copyright © 2017-2026 Azgaar and contributors
+appId: com.astrasis.fantasy-map-generator-extended
+copyright: Copyright © 2017-2026 Azgaar and contributors; Extended by Astrasis
 directories:
   output: release
   buildResources: build
@@ -11,7 +11,7 @@ asar: true
 asarUnpack:
   - dist-electron/mcp-stdio.js
 afterPack: ./scripts/adhoc-sign.mjs
-artifactName: fmg-${version}-${os}-${arch}.${ext}
+artifactName: fmg-ext-${version}-${os}-${arch}.${ext}
 mac:
   category: public.app-category.graphics-design
   target:
@@ -25,8 +25,8 @@ win:
       arch: [x64, arm64]
 linux:
   category: Graphics
-  maintainer: Azgaar <azgaar.fmg@yandex.com>
-  synopsis: Generate and edit fantasy maps
+  maintainer: Astrasis <astrasis@outlook.com>
+  synopsis: Extended fantasy map generator with multilingual naming and local MCP support
   target:
     - target: AppImage
       arch: [x64]
@@ -40,4 +40,6 @@ nsis:
   buildUniversalInstaller: false
 publish:
   provider: github
+  owner: Astrasis
+  repo: Fantasy-Map-Generator-Extended
   releaseType: draft

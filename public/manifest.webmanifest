@@ -2,12 +2,12 @@
   "background_color": "#fff",
   "display": "standalone",
   "orientation": "any",
-  "name": "Azgaar's Fantasy Map Generator",
-  "short_name": "Azgaar's Fantasy Map Generator",
-  "description": "Web application generating interactive and highly customizable maps",
-  "scope": "/Fantasy-Map-Generator/",
-  "start_url": "/Fantasy-Map-Generator/?source=pwa",
-  "url": "https://azgaar.github.io/Fantasy-Map-Generator",
+  "name": "Fantasy Map Generator Extended",
+  "short_name": "FMG Extended",
+  "description": "Extended fantasy map generator with multilingual naming lexicons and local MCP support",
+  "scope": "./",
+  "start_url": "./?source=pwa",
+  "url": "https://astrasis.github.io/Fantasy-Map-Generator-Extended/",
   "icons": [
     {
       "src": "images/icons/icon_x512.png",

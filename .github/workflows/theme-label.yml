@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   theme:
+    if: github.repository == 'Azgaar/Fantasy-Map-Generator'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

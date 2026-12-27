@@ -4,8 +4,8 @@ import { Dialog } from "@/ui/dialog/dialog";
 import { isMobile } from "@/utils/environment";
 import { t } from "@/utils/i18n";
 
-const RELEASES_API = "https://api.github.com/repos/Azgaar/Fantasy-Map-Generator/releases/latest";
-const RELEASES_PAGE = "https://github.com/Azgaar/Fantasy-Map-Generator/releases/latest";
+const RELEASES_API = "https://api.github.com/repos/Astrasis/Fantasy-Map-Generator-Extended/releases/latest";
+const RELEASES_PAGE = "https://github.com/Astrasis/Fantasy-Map-Generator-Extended/releases/latest";
 
 type Os = "windows" | "mac" | "linux";
 type Asset = { name: string; browser_download_url: string; size: number };

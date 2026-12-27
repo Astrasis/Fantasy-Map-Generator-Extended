@@ -1,5 +1,5 @@
 {
-  description = "Azgaar's Fantasy Map Generator";
+  description = "Fantasy Map Generator Extended";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
@@ -24,8 +24,8 @@
     in
     {
       packages = forLinuxSystems (pkgs: {
-        fantasy-map-generator = pkgs.callPackage ./nix/package.nix { };
-        default = self.packages.${pkgs.stdenv.hostPlatform.system}.fantasy-map-generator;
+        fantasy-map-generator-extended = pkgs.callPackage ./nix/package.nix { };
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.fantasy-map-generator-extended;
       });
 
       devShells = forAllSystems (pkgs: {

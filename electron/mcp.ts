@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer, request as httpRequest, type Server } from "node:http";
 import path from "node:path";
 import { createBridge, isLoopbackHost } from "../mcp/bridge.mts";
@@ -186,6 +187,18 @@ export class DesktopMcpBridge {
     }
     const baseDir = paths?.baseDir ?? (typeof __dirname === "string" ? __dirname : process.cwd());
     const devStdio = path.resolve(baseDir, "..", "mcp", "stdio.mts");
+    const localBundled = path.join(baseDir, "mcp-stdio.js");
+    if (!existsSync(devStdio) && existsSync(localBundled)) {
+      return {
+        mcpServers: {
+          "fmg-map": {
+            command: paths?.execPath ?? process.execPath,
+            args: [localBundled],
+            env: { ELECTRON_RUN_AS_NODE: "1", ...env }
+          }
+        }
+      };
+    }
     return {
       mcpServers: {
         "fmg-map": {

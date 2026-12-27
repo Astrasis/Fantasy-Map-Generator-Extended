@@ -47,7 +47,7 @@ async function save(write: Writer): Promise<void> {
     Dialog.message({
       message: /* html */ `${t(
         "An error occurred while saving the map. If the issue persists, please copy the message below and report it on {{- github}}.",
-        { github: link("https://github.com/Azgaar/Fantasy-Map-Generator/issues", "GitHub") }
+        { github: link("https://github.com/Astrasis/Fantasy-Map-Generator-Extended/issues", "GitHub") }
       )} <p id="errorBox">${parseError(saveError)}</p>`,
       title: t("Saving error"),
       width: "28em",

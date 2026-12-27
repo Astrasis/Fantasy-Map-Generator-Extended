@@ -26,21 +26,19 @@ const APP_URL = `${SCHEME}://${HOST}/index.html`;
 const RENDERER_DIR = path.join(__dirname, "renderer");
 const ICON_PATH = path.join(__dirname, "icon.png");
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
+const REPO_URL = "https://github.com/Astrasis/Fantasy-Map-Generator-Extended";
 const WIKI_URL = "https://github.com/Azgaar/Fantasy-Map-Generator/wiki";
 const DISCORD_URL = "https://discord.gg/X7E84HU";
 const desktopMcp = new DesktopMcpBridge();
 
-/**
- * The app is named after `productName`, but its data stays in the folder the name would have
- * produced before, so a rename never strands the maps stored in localStorage and IndexedDB
- */
-app.setPath("userData", path.join(app.getPath("appData"), "fantasy-map-generator"));
+// Keep user data separate from upstream FMG so both desktop apps can coexist cleanly.
+app.setPath("userData", path.join(app.getPath("appData"), "fantasy-map-generator-extended"));
 
 app.setAboutPanelOptions({
   applicationName: app.name,
   applicationVersion: app.getVersion(),
   iconPath: ICON_PATH,
-  copyright: "MIT License. Azgaar and Team, 2017-2026"
+  copyright: "MIT License. Based on Azgaar's FMG (2017-2026); Extended by Astrasis"
 });
 
 type WindowState = { width: number; height: number; x?: number; y?: number; maximized: boolean; fullscreen: boolean };
@@ -280,7 +278,8 @@ function buildMenu(): void {
     {
       role: "help",
       submenu: [
-        { label: "Wiki", click: () => shell.openExternal(WIKI_URL) },
+        { label: "Project Homepage", click: () => shell.openExternal(REPO_URL) },
+        { label: "Upstream Wiki", click: () => shell.openExternal(WIKI_URL) },
         { label: "Discord", click: () => shell.openExternal(DISCORD_URL) },
         ...(isMac ? [] : ([{ type: "separator" }, { role: "about" }] satisfies MenuItemConstructorOptions[]))
       ]
@@ -329,7 +328,7 @@ function confirmOnClose(window: BrowserWindow): void {
         defaultId: 1,
         cancelId: 1,
         title: "Quit",
-        message: "Quit the Fantasy Map Generator?",
+        message: "Quit Fantasy Map Generator Extended?",
         detail: "The map is autosaved to the app storage, but save it to a file to be safe"
       })
       .then(({ response }) => {

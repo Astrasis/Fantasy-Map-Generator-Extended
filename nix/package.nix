@@ -9,7 +9,7 @@
 }:
 
 buildNpmPackage {
-  pname = "fantasy-map-generator";
+  pname = "fantasy-map-generator-extended";
   version = (lib.importJSON ../package.json).version;
 
   src = lib.fileset.toSource {
@@ -21,6 +21,7 @@ buildNpmPackage {
       ../docs/architecture/data-model.md
       ../docs/wiki
       ../electron
+      ../mcp
       ../package.json
       ../package-lock.json
       ../public
@@ -57,15 +58,15 @@ buildNpmPackage {
   installPhase = ''
     runHook preInstall
 
-    mkdir -p $out/share/fantasy-map-generator
-    cp -r dist-electron $out/share/fantasy-map-generator/
-    cp package.json $out/share/fantasy-map-generator/
+    mkdir -p $out/share/fantasy-map-generator-extended
+    cp -r dist-electron $out/share/fantasy-map-generator-extended/
+    cp package.json $out/share/fantasy-map-generator-extended/
 
     install -Dm644 build/icon.png \
-      $out/share/icons/hicolor/512x512/apps/fantasy-map-generator.png
+      $out/share/icons/hicolor/512x512/apps/fantasy-map-generator-extended.png
 
-    makeWrapper ${lib.getExe electron_43} $out/bin/fantasy-map-generator \
-      --add-flags $out/share/fantasy-map-generator \
+    makeWrapper ${lib.getExe electron_43} $out/bin/fantasy-map-generator-extended \
+      --add-flags $out/share/fantasy-map-generator-extended \
       --add-flags "\''${NIXOS_OZONE_WL:+\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations}}" \
       --inherit-argv0
 
@@ -74,10 +75,10 @@ buildNpmPackage {
 
   desktopItems = [
     (makeDesktopItem {
-      name = "fantasy-map-generator";
-      exec = "fantasy-map-generator %U";
-      icon = "fantasy-map-generator";
-      desktopName = "Fantasy Map Generator";
+      name = "fantasy-map-generator-extended";
+      exec = "fantasy-map-generator-extended %U";
+      icon = "fantasy-map-generator-extended";
+      desktopName = "Fantasy Map Generator Extended";
       genericName = "Fantasy Map Editor";
       comment = "Generate and edit fantasy maps";
       categories = [
@@ -94,10 +95,10 @@ buildNpmPackage {
   ];
 
   meta = {
-    description = "Free web application that helps fantasy writers, game masters and cartographers create and edit fantasy maps";
-    homepage = "https://github.com/Azgaar/Fantasy-Map-Generator";
+    description = "Extended fantasy map generator with multilingual naming lexicons and local MCP support";
+    homepage = "https://github.com/Astrasis/Fantasy-Map-Generator-Extended";
     license = lib.licenses.mit;
-    mainProgram = "fantasy-map-generator";
+    mainProgram = "fantasy-map-generator-extended";
     # the wrapper starts a bare Electron; macOS wants a real .app bundle, so use the dmg release there
     platforms = lib.platforms.linux;
   };

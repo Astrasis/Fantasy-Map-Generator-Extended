@@ -27,6 +27,7 @@ import { sentences, t } from "@/utils/i18n";
 import { findEl } from "@/utils/node-utils";
 
 export const VERSION = "1.156.0";
+export const RELEASE_VERSION = "1.156.0-ext.1";
 
 // new changes on top, never translated
 const latestPublicChanges = (): string[] => [
@@ -137,7 +138,7 @@ export async function cleanupData(): Promise<void> {
 function showUpdateWindow(storedVersion: string | null): void {
   localStorage.setItem("version", VERSION);
 
-  const changelog = "https://github.com/Azgaar/Fantasy-Map-Generator/wiki/Changelog";
+  const changelog = "https://github.com/Astrasis/Fantasy-Map-Generator-Extended/releases";
   const reddit = "https://www.reddit.com/r/FantasyMapGenerator";
   const discord = "https://discordapp.com/invite/X7E84HU";
   const patreon = "https://www.patreon.com/azgaar";
@@ -146,7 +147,7 @@ function showUpdateWindow(storedVersion: string | null): void {
     message: /* html */ `${t(
       "The Fantasy Map Generator is updated up to version {{version}}. This version is compatible with {{- previous}}, loaded save files will be auto-updated.",
       {
-        version: VERSION,
+        version: RELEASE_VERSION,
         previous: `<a href="${changelog}" target="_blank" style="white-space: nowrap">${t("previous versions")}</a>`
       }
     )}
@@ -192,9 +193,9 @@ function showUpdateWindow(storedVersion: string | null): void {
 function announceVersion(): void {
   if (parseMapVersion(VERSION) !== VERSION) log.error("versioning: Invalid format or parsing function");
 
-  document.title += ` v${VERSION}`;
+  document.title += ` v${RELEASE_VERSION}`;
   const loadingScreenVersion = findEl("versionText");
-  if (loadingScreenVersion) loadingScreenVersion.textContent = `v${VERSION}`;
+  if (loadingScreenVersion) loadingScreenVersion.textContent = `v${RELEASE_VERSION}`;
 
   const storedVersion = localStorage.getItem("version");
   if (!storedVersion) {
@@ -206,7 +207,12 @@ function announceVersion(): void {
     setTimeout(() => showUpdateWindow(storedVersion), 6000);
   } else if (compareVersions(storedVersion, VERSION).isOlder) {
     localStorage.setItem("version", VERSION);
-    tip(t("Updated to v{{version}}. Reload the page if you get errors", { version: VERSION }), true, "success", 6000);
+    tip(
+      t("Updated to v{{version}}. Reload the page if you get errors", { version: RELEASE_VERSION }),
+      true,
+      "success",
+      6000
+    );
   }
 }
 

@@ -8,6 +8,7 @@ import { sentences, t } from "@/utils/i18n";
 import { ensureEl } from "@/utils/node-utils";
 
 const REPOSITORY = "https://github.com/Azgaar/Fantasy-Map-Generator";
+const EXTENDED_REPOSITORY = "https://github.com/Astrasis/Fantasy-Map-Generator-Extended";
 const WIKI = `${REPOSITORY}/wiki`;
 
 const TEMPLATE = /* html */ `
@@ -59,7 +60,7 @@ const TEMPLATE = /* html */ `
         devboard: link("https://trello.com/b/7x832DG4/fantasy-map-generator", t("devboard"))
       }),
       t("For older versions see the {{- changelog}}.", { changelog: link(`${WIKI}/Changelog`, t("changelog")) }),
-      t("Please report bugs {{- here}}.", { here: link(`${REPOSITORY}/issues`, t("here")) }),
+      t("Please report bugs {{- here}}.", { here: link(`${EXTENDED_REPOSITORY}/issues`, t("here")) }),
       t("You can also contact me directly via {{- email}}.", {
         email: `<a href="mailto:azgaar.fmg@yandex.by" target="_blank">${t("email")}</a>`
       })

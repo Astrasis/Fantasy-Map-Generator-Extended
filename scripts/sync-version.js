@@ -25,11 +25,22 @@ const versioningPath = path.join(repoRoot, "src", "services", "versioning.ts");
 const packageJsonPath = path.join(repoRoot, "package.json");
 const packageLockJsonPath = path.join(repoRoot, "package-lock.json");
 
+/** Parse the release version (preferring RELEASE_VERSION over base VERSION while ensuring they align) */
+function parseSourceVersion(source) {
+  const baseMatch = source.match(/const VERSION = "([\d.]+)"/);
+  if (!baseMatch) throw new Error("Could not find the VERSION constant in src/services/versioning.ts");
+  const releaseMatch = source.match(/const RELEASE_VERSION = "([\d.]+(?:-[0-9A-Za-z.-]+)?)"/);
+  if (!releaseMatch) return baseMatch[1];
+  const version = releaseMatch[1];
+  if (version !== baseMatch[1] && !version.startsWith(`${baseMatch[1]}-`)) {
+    throw new Error(`RELEASE_VERSION (${version}) must match or extend VERSION (${baseMatch[1]})`);
+  }
+  return version;
+}
+
 /** The version every other file has to agree with */
 function readSourceVersion() {
-  const match = fs.readFileSync(versioningPath, "utf8").match(/const VERSION = "([\d.]+)"/);
-  if (!match) throw new Error("Could not find the VERSION constant in src/services/versioning.ts");
-  return match[1];
+  return parseSourceVersion(fs.readFileSync(versioningPath, "utf8"));
 }
 
 /** JSON.stringify drops the trailing newline npm writes, so put it back and leave the diff clean */
@@ -107,9 +118,13 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (error) {
-  console.error("\n[sync-version] Error:", error.message || error);
-  process.exit(1);
+module.exports = { parseSourceVersion, readSourceVersion };
+
+if (require.main === module) {
+  try {
+    main();
+  } catch (error) {
+    console.error("\n[sync-version] Error:", error.message || error);
+    process.exit(1);
+  }
 }

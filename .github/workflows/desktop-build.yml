@@ -14,6 +14,7 @@ on:
     branches: [master]
     paths:
       - "electron/**"
+      - "mcp/**"
       - "electron-builder.yml"
       - "scripts/electron.mjs"
       - "package.json"
@@ -62,7 +63,7 @@ jobs:
             exit 0
           fi
 
-          VERSION=$(grep -oP 'const VERSION = "\K[\d.]+' src/services/versioning.ts)
+          VERSION=$(grep -oP 'const RELEASE_VERSION = "\K[\d.]+(?:-[0-9A-Za-z.-]+)?' src/services/versioning.ts || grep -oP 'const VERSION = "\K[\d.]+' src/services/versioning.ts)
           TAG="v$VERSION"
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
             echo "$TAG is already tagged, nothing to release"
@@ -73,7 +74,7 @@ jobs:
           echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "new=true" >> "$GITHUB_OUTPUT"
-          if [[ "$VERSION" != *.0 ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$VERSION" != *-* && "$VERSION" != *.0 ]]; then echo "publish=true" >> "$GITHUB_OUTPUT"; fi
           echo "Releasing $TAG"
 
   compile:
@@ -146,7 +147,7 @@ jobs:
       - name: Upload installers
         uses: actions/upload-artifact@v7
         with:
-          name: fantasy-map-generator-${{ matrix.platform }}
+          name: fantasy-map-generator-extended-${{ matrix.platform }}
           if-no-files-found: error
           path: |
             release/*.dmg
@@ -155,7 +156,7 @@ jobs:
             release/*.AppImage
             release/*.deb
             release/*.blockmap
-            release/latest*.yml
+            release/*.yml
 
   release:
     needs: [prepare, build]
@@ -173,7 +174,7 @@ jobs:
       - name: Collect the installers
         uses: actions/download-artifact@v8
         with:
-          pattern: fantasy-map-generator-*
+          pattern: fantasy-map-generator-extended-*
           merge-multiple: true
           path: release
 
@@ -194,7 +195,7 @@ jobs:
       # The downloads go above the changelog: they are what a visitor opening the release came for
       - name: Add the download instructions
         run: |
-          MARKER="Which file do I need?"
+          MARKER="我应该下载哪个文件？"
           BODY=$(gh release view "$TAG" --json body -q .body)
 
           if [[ "$BODY" == *"$MARKER"* ]]; then

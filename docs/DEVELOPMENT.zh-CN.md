@@ -4,11 +4,10 @@
 
 ## 仓库与环境
 
-- 本地目录：`C:\Users\Eternalt\Documents\Code\Fantasy-Map-Generator-Chinese`
-- Fork（`origin`）：https://github.com/Astrasis/Fantasy-Map-Generator-Chinese
+- 仓库（`origin`）：https://github.com/Astrasis/Fantasy-Map-Generator-Extended
 - 上游（`upstream`）：https://github.com/Azgaar/Fantasy-Map-Generator
-- 初始化基线：`d279257a`，应用版本 `1.156.0`。初始化时 fork 与上游 `master` 相同。
-- `master` 保留原始基线，`dev` 用于二次开发；本地默认推送目标设为 `origin`。
+- 上游基线：`d279257a`（`.map` 存档版本 `1.156.0`，本分支发布版本 `1.156.0-ext.1`）。
+- `dev` 用于日常开发与验证，`master` 作为对外发布的稳定分支（GitHub Pages 与桌面端 Releases）。
 - Node.js 要求 `>=24.0.0`，`.nvmrc` 声明使用 24 系列。本机初始化使用 Node.js `24.14.0`、npm `11.9.0`。
 - 使用 npm 和已提交的 `package-lock.json`；通过 `npm ci` 还原依赖，升级依赖应单独处理。
 - Windows 本仓库已设置 `git config --local core.autocrlf false`，工作区保持上游的 LF 换行，避免 Biome 和静态资源哈希检查被 CRLF 干扰；`.editorconfig` 统一 UTF-8、LF 和两空格缩进。此设置不影响其他仓库。
@@ -31,7 +30,7 @@ npm run build
 npm run preview
 ```
 
-生产构建输出到 `dist/`。当前 `vite.config.ts` 默认基础路径仍为 `/Fantasy-Map-Generator/`；部署到 fork 的 GitHub Pages 时，需要按实际站点路径配置后再构建。
+生产构建输出到 `dist/`。`vite.config.ts` 默认基础路径为 `/Fantasy-Map-Generator/`（兼顾本地 `mcp:map` 与测试），部署 GitHub Pages 时通过环境变量 `VITE_BASE=/Fantasy-Map-Generator-Extended/` 切换基础路径（已在 `.github/workflows/deploy.yml` 中配置）。
 
 本次初始化跳过了 Electron 二进制。后续需要桌面开发时，先补装再启动：
 
