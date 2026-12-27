@@ -282,3 +282,51 @@ it("rejects duplicate IDs and adds new IDs without stale row writes", async () =
   const exported = JSON.parse(String(vi.mocked(downloadFile).mock.calls[0][0]));
   expect(exported.terms).toEqual({ "custom.word": "已编辑词条", "custom.new": "新词条" });
 });
+
+it("preserves conflicting added pool rows across reopen even after an earlier Export flush", async () => {
+  options.map = {
+    ...Options.getDefaultOptions().map,
+    textResources: {
+      ...defaultTextSettings("zh-CN"),
+      packs: [
+        resourcePackSchema.parse({
+          ...structuredClone(resource),
+          lexicons: [{ ...structuredClone(resource.lexicons[0]), tokens: { stem: ["临川"] } }]
+        })
+      ]
+    }
+  };
+  TextResourcesEditor.open();
+  const picker = document.querySelector<HTMLSelectElement>('[aria-label="Resource pack:"]')!;
+  picker.value = resource.id;
+  picker.dispatchEvent(new Event("change"));
+
+  // First Export succeeds and flushes without re-rendering:
+  await click("Export");
+  expect(downloadFile).toHaveBeenCalledTimes(1);
+
+  // Add a duplicate pool row after that flush, trigger validation error, and reopen:
+  await click("Add pool", document.querySelector(lexicon)!);
+  const poolKeys = () => [...document.querySelectorAll<HTMLInputElement>(`${lexicon} [aria-label="Pool ID:"]`)];
+  const poolValues = () => [...document.querySelectorAll<HTMLTextAreaElement>(`${lexicon} [aria-label="Entries:"]`)];
+  expect(poolKeys()).toHaveLength(2);
+  poolKeys()[1].value = "stem";
+  poolKeys()[1].dispatchEvent(new Event("input", { bubbles: true }));
+  poolValues()[1].value = "白麓";
+  poolValues()[1].dispatchEvent(new Event("input", { bubbles: true }));
+  await click("Export");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Pool ID already exists: stem");
+
+  TextResourcesEditor.open();
+  expect(poolKeys()).toHaveLength(2);
+  expect(poolKeys()[0].value).toBe("stem");
+  expect(poolKeys()[1].value).toBe("stem");
+  expect(poolValues()[1].value).toBe("白麓");
+
+  // Correct the duplicate ID and export successfully:
+  poolKeys()[1].value = "other";
+  poolKeys()[1].dispatchEvent(new Event("input", { bubbles: true }));
+  await click("Export");
+  const exported = JSON.parse(String(vi.mocked(downloadFile).mock.calls[1][0]));
+  expect(exported.lexicons[0].tokens).toEqual({ stem: ["临川"], other: ["白麓"] });
+});

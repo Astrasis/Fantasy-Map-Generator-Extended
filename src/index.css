@@ -665,7 +665,9 @@ input[type="color"]::-webkit-color-swatch-wrapper {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-evenly;
+  box-sizing: border-box;
   width: 100%;
+  padding-right: 2em;
 }
 
 #sticked button {
@@ -2252,6 +2254,10 @@ svg.button {
 
   .drag-trigger {
     display: none;
+  }
+
+  #sticked {
+    padding-right: 0;
   }
 }
 

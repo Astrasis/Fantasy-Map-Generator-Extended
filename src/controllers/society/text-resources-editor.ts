@@ -115,10 +115,10 @@ function flush(): void {
   }
 }
 function forget(prefix: string): void {
-  for (const key of raw.keys())
-    if (key === prefix || key.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)) raw.delete(key);
-  for (const key of pending.keys())
-    if (key === prefix || key.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`)) pending.delete(key);
+  const match = (key: string) => key === prefix || key.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`);
+  for (const key of raw.keys()) if (match(key)) raw.delete(key);
+  for (const key of pending.keys()) if (match(key)) pending.delete(key);
+  for (const key of extraRows.keys()) if (match(key)) extraRows.delete(key);
 }
 function ruleReferences(ids: string[]): string[] {
   const rules = {
@@ -878,8 +878,7 @@ function renderLexicons(source: ResourcePack): void {
 
 function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexicon) => void, packId: string): void {
   const formKey = parent.dataset.form!;
-  const extra = extraRows.get(formKey) ?? { pools: 0, strategies: 0 };
-  extraRows.set(formKey, extra);
+  const initialExtra = extraRows.get(formKey);
   const base = structuredClone(source);
   const resolved = MapText.resolveLexicon(base.id);
   node(
@@ -943,15 +942,6 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     key: field(tokens, t("Pool ID"), key),
     values: field(tokens, t("Entries"), writeWeightedEntries(values), true)
   }));
-  const addPool = () => {
-    pools.push({ key: field(tokens, t("Pool ID"), ""), values: field(tokens, t("Entries"), "", true) });
-  };
-  for (let i = 0; i < extra.pools; i++) addPool();
-  button(tokens, t("Add pool"), () => {
-    addPool();
-    extra.pools++;
-  });
-  const strategies = section(parent, t("Generation strategies"), true);
   const strategyFields: {
     original: Lexicon["strategies"][number];
     kind: HTMLSelectElement;
@@ -959,6 +949,26 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     templates: HTMLInputElement | HTMLTextAreaElement;
     legacy: HTMLInputElement | HTMLTextAreaElement;
   }[] = [];
+  const recordExtra = () => {
+    const saved = MapText.packs()
+      .find(pack => pack.id === packId)
+      ?.lexicons.find(item => item.id === source.id);
+    const extraPools = Math.max(0, pools.length - Object.keys(saved?.tokens ?? {}).length);
+    const extraStrategies = Math.max(0, strategyFields.length - (saved?.strategies.length ?? 0));
+    if (extraPools || extraStrategies) extraRows.set(formKey, { pools: extraPools, strategies: extraStrategies });
+    else extraRows.delete(formKey);
+  };
+  const addPool = () => {
+    pools.push({ key: field(tokens, t("Pool ID"), ""), values: field(tokens, t("Entries"), "", true) });
+  };
+  for (let i = 0; i < (initialExtra?.pools ?? 0); i++) addPool();
+  tokens.addEventListener("input", recordExtra);
+  tokens.addEventListener("change", recordExtra);
+  button(tokens, t("Add pool"), () => {
+    addPool();
+    recordExtra();
+  });
+  const strategies = section(parent, t("Generation strategies"), true);
   const addStrategy = (strategy: Lexicon["strategies"][number]) => {
     const row = node("fieldset", strategies);
     const kind = select(
@@ -983,10 +993,12 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     strategyFields.push({ original: strategy, kind, weight, templates, legacy });
   };
   base.strategies.forEach(addStrategy);
-  for (let i = 0; i < extra.strategies; i++) addStrategy({ kind: "sample", weight: 1 });
+  for (let i = 0; i < (initialExtra?.strategies ?? 0); i++) addStrategy({ kind: "sample", weight: 1 });
+  strategies.addEventListener("input", recordExtra);
+  strategies.addEventListener("change", recordExtra);
   button(strategies, t("Add strategy"), () => {
     addStrategy({ kind: "sample", weight: 1 });
-    extra.strategies++;
+    recordExtra();
   });
   const readPools = (): Lexicon["tokens"] => {
     const entries: [string, Lexicon["samples"]][] = [];
@@ -1034,7 +1046,13 @@ function renderLexicon(parent: HTMLElement, source: Lexicon, save: (base: Lexico
     });
   pending.set(formKey, () => {
     const current = livePack(packId);
-    const value = read();
+    let value: Lexicon;
+    try {
+      value = read();
+    } catch (reason) {
+      recordExtra();
+      throw reason;
+    }
     const stored = current.lexicons.find(base => base.id === source.id);
     if (JSON.stringify(stored) !== JSON.stringify(value))
       MapText.install({ ...current, lexicons: [...current.lexicons.filter(base => base.id !== value.id), value] });

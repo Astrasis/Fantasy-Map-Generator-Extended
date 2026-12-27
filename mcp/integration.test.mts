@@ -23,7 +23,7 @@ test("host recovers from a stale descriptor file, refuses to clobber a live host
   });
   const descriptor = join(dir, "private", "connection.json");
   const dist = join(dir, "public");
-  await mkdir(join(dir, "private"), { recursive: true });
+  await mkdir(join(dir, "private"), { recursive: true, mode: 0o700 });
   await mkdir(dist);
   await writeFile(join(dist, "index.html"), "<!doctype html><title>MCP map fixture</title>");
 
