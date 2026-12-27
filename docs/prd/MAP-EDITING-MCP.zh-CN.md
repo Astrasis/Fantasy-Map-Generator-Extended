@@ -1,6 +1,6 @@
 # 用 MCP 让外部 Agent 参与当前地图创作
 
-状态：M0–M2 已收敛为**统一的 4 工具可组合架构**（`map_context`、`map_query`、`map_propose`、`map_proposal_status`），修复了此前过度防御导致的“盲人摸象式单城查询”“禁止 Agent 直接拟名”“对已配对客户端隐藏预览”“重开 `.map` 存档无法批量改名”及“按动作无限拆分工具与权限”等问题。接入说明见 [map-mcp.zh-CN.md](../development/map-mcp.zh-CN.md)。
+状态：已完成 **M0–M3 统一 4 工具可组合架构**（`map_context`、`map_query`、`map_propose`、`map_proposal_status`），覆盖多实体只读查询、全词库多实体命名、世界观与按需笔记编辑、空间港口候选查询及迁城设港/建城/标记原子提案。接入说明见 [map-mcp.zh-CN.md](../development/map-mcp.zh-CN.md)。
 
 ## 1. 核心设计原则与合理边界
 
@@ -12,14 +12,13 @@
 
 | 工具 | 输入与结果 | 副作用 |
 | --- | --- | --- |
-| `map_context` | 返回 `sessionId`、世界名、种子、编辑状态、实体计数、获准能力（`read` / `propose`）、当前打开城镇、多选城镇及全部可用词库摘要；未配对时返回配对码 | 只读 |
-| `map_query` | 支持 `overview`（国家、省份、文化、词库）、`selection`（当前选区）与 `burgs`（按 ID、冻结选区、名称关键字、所属国家/文化、港口/首都过滤分页），可选 `freezeSelection` 生成稳定选区句柄 | 只读（不暴露笔记富文本） |
-| `map_propose` | 提交 `sessionId`、`requestId`、`summary` 及 `operations[]`（支持 `set_burg_population`、`rename_burg`、`rename_burgs_by_style` 自由组合）；返回 `proposalId`、逐项前后对比 `changes` 与 `skipped` 原因 | 仅生成本地草稿 |
+| `map_context` | 返回 `sessionId`、世界名、种子、画布尺寸、编辑状态、实体计数、获准能力（`read` / `propose` / `notes`）、当前打开城镇、多选城镇及全部可用词库摘要（含适用实体列表）；未配对时返回配对码 | 只读 |
+| `map_query` | 支持 `overview`、`selection`、`burgs`（支持 `freezeSelection`）、`states`、`provinces`、`cultures`、`religions`、`rivers`、`features`、`markers`、`lore`、按需授权的 `notes`，以及空间候选格点查询 `cells`（复用 `Burgs.getPortWater` 与首都/省会迁移约束） | 只读（`notes` 需页面勾选授权） |
+| `map_propose` | 在同一份原子草稿中自由组合 15 类操作：城镇人口/改名/词库改名/属性更新、多实体直拟名与词库批量改名（国家/省份/文化/宗教/河流/地物/标记）、世界纪年与简介（`set_lore`）、按需笔记编辑（`set_note`），以及空间编辑（`move_burg`、`set_burg_port`、`add_burg`、`remove_burg`、`place_marker`、`move_marker`、`remove_marker`） | 仅生成本地草稿 |
 | `map_proposal_status` | 查询会话内指定 `proposalId` 的状态（`pending / applied / discarded / stale / undone / unchanged`）与差异 | 只读 |
 
 ## 3. 体验与保护规则
 
 - **兼顾大模型创作与本地词库**：Agent 既能根据国家、文化、河海地理直接用 `rename_burg` 拟定贴切地名，也能用 `rename_burgs_by_style` 调用四套内置中文地域词库、自定义资源包及原版 `legacy` Namesbase 词库，还可与人口修改组合进同一张原子提案卡。
 - **重开存档顺畅可用**：锁定城镇始终跳过；本会话手工改名默认跳过（可通过 `allowManual: true` 显式纳入）；重开 `.map` 后的既有城镇（`unknown`）默认允许生成改名预览（亦可通过 `onlyGenerated: true` 仅改本会话自动生成项）。词库部分耗尽时保留已生成项并将其余项标为 `exhausted`，不整批丢弃。
-- **低摩擦会话与地图定位**：明文输入配对码；支持已连接状态下即时开关提案权限；15 分钟空闲窗口抵御后台标签页节流；外部客户端断开后本地待审草稿依然可点击应用；点击面板中的城镇可直接缩放定位并高亮显示。
-- **后续演进（M3 空间编辑）**：无需再拆分新权限或新提案面板，直接在 `map_query` 增加港口候选格点查询，并在 `map_propose` 的 `operations` 中新增迁城设港复合操作即可原子确认与撤销。
+- **低摩擦会话、空间预览与面板清理**：明文输入配对码；支持已连接状态下即时开关提案权限与实体笔记权限；15 分钟空闲窗口抵御后台标签页节流；外部客户端断开后本地待审草稿依然可点击应用；点击提案卡片中的实体或空间变更行可自动定位并绘制临时起止点/迁城预览线；支持单条移除或一键清理已结束提案（超限时自动淘汰最早的已结束草稿）。
