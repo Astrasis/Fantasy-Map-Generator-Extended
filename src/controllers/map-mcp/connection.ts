@@ -3,6 +3,7 @@ import {
   isQueryCommand,
   type ProposalResult,
   type ProposalView,
+  proposalRequiresNotes,
   type QueryResult
 } from "@/utils/map-mcp-protocol";
 import { McpProposals } from "./proposals";
@@ -33,6 +34,7 @@ interface Session {
   token: string;
   sessionId: string;
   allowProposals: boolean;
+  allowNotes: boolean;
   controller: AbortController;
 }
 
@@ -96,6 +98,10 @@ export class MapMcpConnection {
     return this.#session?.allowProposals === true;
   }
 
+  get allowsNotes(): boolean {
+    return this.#session?.allowNotes === true;
+  }
+
   get canSelectBurgs(): boolean {
     return Boolean(this.#world && this.#isCurrent(this.#world) && !options.app.mode && !options.map.viewOnly);
   }
@@ -131,6 +137,14 @@ export class MapMcpConnection {
     return this.#proposals.act(proposalId, action);
   }
 
+  dismissProposal(proposalId: string): boolean {
+    return this.#proposals.dismiss(proposalId);
+  }
+
+  clearFinishedProposals(): number {
+    return this.#proposals.clearFinished();
+  }
+
   async setAllowProposals(allowProposals: boolean): Promise<boolean> {
     const session = this.#session;
     if (!session || !this.#isCurrent(session.world)) return false;
@@ -146,7 +160,22 @@ export class MapMcpConnection {
     }
   }
 
-  async pair(code: string, allowProposals = false): Promise<void> {
+  async setAllowNotes(allowNotes: boolean): Promise<boolean> {
+    const session = this.#session;
+    if (!session || !this.#isCurrent(session.world)) return false;
+    try {
+      await post("permissions", { allowNotes }, session.token);
+      if (this.#session === session) {
+        session.allowNotes = allowNotes;
+        this.onChange();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async pair(code: string, allowProposals = false, allowNotes = false): Promise<void> {
     if (this.status !== "disconnected" && this.status !== "failed") return;
     code = code.trim().toUpperCase();
     if (!CODE.test(code)) {
@@ -162,7 +191,11 @@ export class MapMcpConnection {
     try {
       // Let a cancelled pair finish so we can revoke a credential already issued by the bridge.
       const credentials = pairCredentials(
-        await post("pair", { code, ...(allowProposals ? { allowProposals: true } : {}) })
+        await post("pair", {
+          code,
+          ...(allowProposals ? { allowProposals: true } : {}),
+          ...(allowNotes ? { allowNotes: true } : {})
+        })
       );
       if (pairing.cancelled || !this.#isCurrent(pairing.world)) {
         await this.#revoke(credentials.token);
@@ -172,6 +205,7 @@ export class MapMcpConnection {
         ...credentials,
         world: pairing.world,
         allowProposals,
+        allowNotes,
         controller: new AbortController()
       };
       void this.#poll(this.#session);
@@ -202,13 +236,15 @@ export class MapMcpConnection {
   #syncWorld(): MapWorld | null {
     const current = readWorld();
     if (!this.#world) return null;
-    if (sameWorld(this.#world, current)) return this.#world;
     if (current && this.#world.map === current.map) {
-      this.#retireEditor();
+      const burgsRebuilt = !sameWorld(this.#world, current);
       this.#world = current;
       if (this.#session && this.#session.world.map === current.map) this.#session.world = current;
       if (this.#pairing && this.#pairing.world.map === current.map) this.#pairing.world = current;
-      this.#selection.clear();
+      if (burgsRebuilt) {
+        this.#retireEditor();
+        this.#selection.clear();
+      }
       return current;
     }
     this.#retireEditor();
@@ -252,15 +288,22 @@ export class MapMcpConnection {
         let result: QueryResult | ProposalResult;
         let changedUi = false;
         if (isQueryCommand(command)) {
-          result = executeQuery(
-            world,
-            command,
-            effectiveIds,
-            selectionId => this.#proposals.resolveSelection(sessionId, selectionId),
-            ids => this.#proposals.freezeSelection(sessionId, world, ids)
-          );
+          result =
+            command.scope === "notes" && !session.allowNotes
+              ? { error: "FORBIDDEN" }
+              : executeQuery(
+                  world,
+                  command,
+                  effectiveIds,
+                  selectionId => this.#proposals.resolveSelection(sessionId, selectionId),
+                  ids => this.#proposals.freezeSelection(sessionId, world, ids),
+                  session.allowNotes
+                );
         } else if (isProposalCommand(command)) {
-          if (command.kind === "propose" && !session.allowProposals) {
+          if (
+            command.kind === "propose" &&
+            (!session.allowProposals || (proposalRequiresNotes(command) && !session.allowNotes))
+          ) {
             result = { error: "FORBIDDEN" };
           } else {
             result = this.#proposals.handle(sessionId, command, effectiveIds);

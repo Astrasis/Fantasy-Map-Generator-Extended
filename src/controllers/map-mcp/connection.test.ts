@@ -207,3 +207,114 @@ it("refreshes on same-map partial burg rebuilds without locking unavailable, upd
   polls[4].resolve(json({}));
   await vi.waitFor(() => expect(connection.status).toBe("unavailable"));
 });
+
+it("gates notes queries and set_note proposals behind opt-in allowNotes with live toggling", async () => {
+  const events = new EventTarget();
+  const connection = new MapMcpConnection(events, () => {});
+  event("map:generated", events);
+  pack.burgs[1].note = "<p>Secret tunnel</p>";
+
+  const polls = [pending(), pending(), pending(), pending(), pending()];
+  fetchPage
+    .mockResolvedValueOnce(json({ ...pairResponse, allowProposals: true, allowNotes: false }))
+    .mockReturnValueOnce(polls[0].promise)
+    .mockResolvedValueOnce(json({})) // reply 1: notes query forbidden
+    .mockReturnValueOnce(polls[1].promise)
+    .mockResolvedValueOnce(json({})) // reply 2: set_note forbidden
+    .mockReturnValueOnce(polls[2].promise)
+    .mockResolvedValueOnce(json({ allowProposals: true, allowNotes: true })) // page/permissions
+    .mockResolvedValueOnce(json({})) // reply 3: notes query allowed
+    .mockReturnValueOnce(polls[3].promise)
+    .mockResolvedValueOnce(json({})) // reply 4: set_note allowed
+    .mockReturnValueOnce(polls[4].promise);
+
+  await connection.pair("ABCDEF12", true, false);
+  expect(connection.allowsNotes).toBe(false);
+
+  polls[0].resolve(json({ requestId: "r-1", command: { kind: "query", scope: "notes" } }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(4));
+  expect(postBody(2).result).toEqual({ error: "FORBIDDEN" });
+
+  polls[1].resolve(
+    json({
+      requestId: "r-2",
+      command: {
+        kind: "propose",
+        requestId: "n-denied",
+        operations: [{ kind: "set_note", id: "burg:1", html: "<p>Overwrite</p>" }]
+      }
+    })
+  );
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(6));
+  expect(postBody(4).result).toEqual({ error: "FORBIDDEN" });
+
+  expect(await connection.setAllowNotes(true)).toBe(true);
+  expect(connection.allowsNotes).toBe(true);
+
+  polls[2].resolve(json({ requestId: "r-3", command: { kind: "query", scope: "notes" } }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(9));
+  expect(postBody(7).result).toMatchObject({
+    scope: "notes",
+    total: 1,
+    notes: [{ id: "burg:1", entityType: "burg", name: "First Burg", html: "<p>Secret tunnel</p>" }]
+  });
+
+  polls[3].resolve(
+    json({
+      requestId: "r-4",
+      command: {
+        kind: "propose",
+        requestId: "n-allowed",
+        operations: [{ kind: "set_note", id: "burg:1", html: "<p>Public lore</p>" }]
+      }
+    })
+  );
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(11));
+  expect(postBody(9).result).toMatchObject({ status: "pending", changes: [{ id: "burg:1", field: "note" }] });
+});
+
+it("refreshes reassigned non-burg arrays (such as pack.markers) without disconnecting or clearing burg selection", async () => {
+  const events = new EventTarget();
+  const connection = new MapMcpConnection(events, () => {});
+  pack.markers = [{ i: 0, type: "ruins", icon: "🏛️", x: 10, y: 10, cell: 1, name: "Old Keep" }];
+  event("map:generated", events);
+  openEditor();
+  connection.addOpenBurg();
+  expect(connection.selectedBurgs).toHaveLength(1);
+
+  const polls = [pending(), pending(), pending()];
+  fetchPage
+    .mockResolvedValueOnce(json({ ...pairResponse, allowProposals: true, allowNotes: false }))
+    .mockReturnValueOnce(polls[0].promise)
+    .mockResolvedValueOnce(json({})) // reply 1: place_marker with note forbidden when allowNotes=false
+    .mockReturnValueOnce(polls[1].promise)
+    .mockResolvedValueOnce(json({})) // reply 2: markers query after pack.markers reassigned
+    .mockReturnValueOnce(polls[2].promise);
+
+  await connection.pair("ABCDEF12", true, false);
+
+  polls[0].resolve(
+    json({
+      requestId: "r-marker-note",
+      command: {
+        kind: "propose",
+        requestId: "pm-1",
+        operations: [{ kind: "place_marker", cell: 1, type: "lighthouse", note: "<p>Blocked</p>" }]
+      }
+    })
+  );
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(4));
+  expect(postBody(2).result).toEqual({ error: "FORBIDDEN" });
+
+  // Simulate UI Markers.remove() reassigning pack.markers while pack.burgs/cells stay untouched:
+  pack.markers = [{ i: 1, type: "volcanoes", icon: "🌋", x: 30, y: 40, cell: 1, name: "Mount Ash" }];
+  polls[1].resolve(json({ requestId: "r-markers", command: { kind: "query", scope: "markers" } }));
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(6));
+  expect(postBody(4).result).toMatchObject({
+    scope: "markers",
+    total: 1,
+    markers: [expect.objectContaining({ id: "marker:1", name: "Mount Ash" })]
+  });
+  expect(connection.status).toBe("paired");
+  expect(connection.selectedBurgs).toHaveLength(1);
+});

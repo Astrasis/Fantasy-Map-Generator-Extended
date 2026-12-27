@@ -8,10 +8,16 @@ import { stdin, stdout } from "node:process";
 
 // Avoid Node's typeless-package warning when loading the shared .ts module.
 const {
+  BURG_BUILDINGS,
+  FEATURE_TYPES,
   MAX_BURG_NAME_LENGTH,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_NOTE_LENGTH,
   MAX_PROPOSAL_OPERATIONS,
   MAX_PROPOSAL_TARGETS,
   MAX_QUERY_LIMIT,
+  NAMED_ENTITY_TYPES,
+  NOTE_ENTITY_TYPES,
   isProposalCommand,
   isProposalResult,
   isQueryCommand,
@@ -32,31 +38,78 @@ const loopback = "http://127.0.0.1:";
 const handleSchema = { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" };
 const burgIdSchema = { type: "string", pattern: "^burg:[1-9][0-9]{0,9}$" };
 const stateIdSchema = { type: "string", pattern: "^state:(?:0|[1-9][0-9]{0,9})$" };
+const provinceIdSchema = { type: "string", pattern: "^province:[1-9][0-9]{0,9}$" };
 const cultureIdSchema = { type: "string", pattern: "^culture:(?:0|[1-9][0-9]{0,9})$" };
+const markerIdSchema = { type: "string", pattern: "^marker:(?:0|[1-9][0-9]{0,9})$" };
+const namedEntityIdSchema = {
+  type: "string",
+  pattern: "^(?:(?:state|province|culture|religion|river|feature):[1-9][0-9]{0,9}|marker:(?:0|[1-9][0-9]{0,9}))$"
+};
+const noteEntityIdSchema = {
+  type: "string",
+  pattern: "^(?:(?:burg|state|province|culture|religion|river|feature):[1-9][0-9]{0,9}|marker:(?:0|[1-9][0-9]{0,9}))$"
+};
+const queryIdSchema = {
+  type: "string",
+  pattern:
+    "^(?:(?:burg|province|river|feature):[1-9][0-9]{0,9}|(?:state|culture|religion|marker):(?:0|[1-9][0-9]{0,9}))$"
+};
+const cellIndexSchema = { type: "integer", minimum: 0, maximum: 10_000_000 };
+const coordSchema = { type: "number", minimum: 0, maximum: 100_000 };
+const buildingBoolProps = Object.fromEntries(BURG_BUILDINGS.map(name => [name, { type: "boolean" }]));
 
 const tools = [
   {
     name: "map_context",
     description:
-      "Get the paired map session, world summary, active/selected burgs, capabilities, and available naming lexicons. Pairing requires user approval in the local map.",
+      "Get the paired map session, world summary, map size, active/selected burgs, capabilities (read/propose/notes), and available naming lexicons across entity types. Pairing requires user approval in the local map.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }
   },
   {
     name: "map_query",
     description:
-      "Read structured map entities (overview of states/provinces/cultures/lexicons, current selection, or filtered burgs with geographic/political attributes). Set freezeSelection=true to obtain a stable selectionId handle.",
+      "Read structured map entities (overview, selection, burgs, states, provinces, cultures, religions, rivers, features, markers, lore, opt-in notes, or spatial candidate cells including port candidates via Burgs.getPortWater). Set freezeSelection=true on burgs/selection to obtain a stable selectionId handle.",
     inputSchema: {
       type: "object",
       properties: {
         sessionId: { type: "string", minLength: 1 },
-        scope: { type: "string", enum: ["burgs", "selection", "overview"] },
-        ids: { type: "array", items: burgIdSchema, minItems: 1, maxItems: MAX_QUERY_LIMIT },
+        scope: {
+          type: "string",
+          enum: [
+            "burgs",
+            "selection",
+            "overview",
+            "states",
+            "provinces",
+            "cultures",
+            "religions",
+            "rivers",
+            "features",
+            "markers",
+            "lore",
+            "notes",
+            "cells"
+          ]
+        },
+        ids: { type: "array", items: queryIdSchema, minItems: 1, maxItems: MAX_QUERY_LIMIT },
         selectionId: handleSchema,
         query: { type: "string", maxLength: 128 },
         stateId: stateIdSchema,
+        provinceId: provinceIdSchema,
         cultureId: cultureIdSchema,
+        featureType: { type: "string", enum: [...FEATURE_TYPES] },
+        markerType: { type: "string", minLength: 1, maxLength: 64 },
+        entityType: { type: "string", enum: [...NOTE_ENTITY_TYPES] },
         portOnly: { type: "boolean" },
         capitalOnly: { type: "boolean" },
+        landOnly: { type: "boolean" },
+        freeOfBurg: { type: "boolean" },
+        riverOnly: { type: "boolean" },
+        movableOnly: { type: "boolean" },
+        nearBurgId: burgIdSchema,
+        x: coordSchema,
+        y: coordSchema,
+        radius: { type: "number", exclusiveMinimum: 0, maximum: 100_000 },
         freezeSelection: { type: "boolean" },
         limit: { type: "integer", minimum: 1, maximum: MAX_QUERY_LIMIT },
         offset: { type: "integer", minimum: 0, maximum: 1_000_000 }
@@ -68,7 +121,7 @@ const tools = [
   {
     name: "map_propose",
     description:
-      "Draft an atomic batch of map changes (set_burg_population, rename_burg with custom names, or rename_burgs_by_style with a lexicon). Returns full before/after diffs and skipped items for user confirmation on the map page.",
+      "Draft an atomic batch of composable map changes: burg population/naming/attributes, multi-entity custom or lexicon naming (states/provinces/cultures/religions/rivers/features/markers), world lore, opt-in entity notes, and spatial edits (move_burg, set_burg_port, add_burg, remove_burg, place_marker, move_marker, remove_marker). Returns full before/after diffs and skipped items for user confirmation on the map page.",
     inputSchema: {
       type: "object",
       properties: {
@@ -115,6 +168,155 @@ const tools = [
                   allowCustomLabel: { type: "boolean" }
                 },
                 required: ["kind", "lexiconId"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "rename_entity" },
+                  id: namedEntityIdSchema,
+                  name: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
+                  allowCustomLabel: { type: "boolean" }
+                },
+                required: ["kind", "id", "name"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "rename_entities_by_style" },
+                  entityType: { type: "string", enum: [...NAMED_ENTITY_TYPES] },
+                  lexiconId: { type: "string", minLength: 1, maxLength: 128 },
+                  ids: { type: "array", items: namedEntityIdSchema, minItems: 1, maxItems: MAX_PROPOSAL_TARGETS },
+                  allowCustomLabel: { type: "boolean" }
+                },
+                required: ["kind", "entityType", "lexiconId", "ids"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "update_burg" },
+                  id: burgIdSchema,
+                  capital: { const: true },
+                  group: { type: "string", minLength: 1, maxLength: 64 },
+                  type: { type: "string", minLength: 1, maxLength: 32 },
+                  cultureId: cultureIdSchema,
+                  buildings: {
+                    type: "object",
+                    properties: buildingBoolProps,
+                    additionalProperties: false
+                  }
+                },
+                required: ["kind", "id"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "set_lore" },
+                  name: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
+                  year: { type: "integer", minimum: -1_000_000_000, maximum: 1_000_000_000 },
+                  era: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
+                  eraShort: { type: "string", minLength: 1, maxLength: 32 },
+                  description: { type: "string", maxLength: MAX_DESCRIPTION_LENGTH }
+                },
+                required: ["kind"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "set_note" },
+                  id: noteEntityIdSchema,
+                  html: { type: "string", maxLength: MAX_NOTE_LENGTH }
+                },
+                required: ["kind", "id", "html"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "move_burg" },
+                  id: burgIdSchema,
+                  cell: cellIndexSchema,
+                  x: coordSchema,
+                  y: coordSchema,
+                  setPort: { type: "boolean" }
+                },
+                required: ["kind", "id"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "set_burg_port" },
+                  id: burgIdSchema,
+                  port: { type: "boolean" }
+                },
+                required: ["kind", "id", "port"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "add_burg" },
+                  cell: cellIndexSchema,
+                  x: coordSchema,
+                  y: coordSchema,
+                  name: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
+                  people: { type: "integer", minimum: 0, maximum: 1_000_000_000 },
+                  port: { type: "boolean" },
+                  group: { type: "string", minLength: 1, maxLength: 64 },
+                  type: { type: "string", minLength: 1, maxLength: 32 },
+                  cultureId: cultureIdSchema
+                },
+                required: ["kind"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "remove_burg" },
+                  id: burgIdSchema
+                },
+                required: ["kind", "id"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "place_marker" },
+                  cell: cellIndexSchema,
+                  x: coordSchema,
+                  y: coordSchema,
+                  type: { type: "string", minLength: 1, maxLength: 64 },
+                  name: { type: "string", minLength: 1, maxLength: MAX_BURG_NAME_LENGTH },
+                  note: { type: "string", maxLength: MAX_NOTE_LENGTH },
+                  icon: { type: "string", minLength: 1, maxLength: 64 }
+                },
+                required: ["kind", "type"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "move_marker" },
+                  id: markerIdSchema,
+                  cell: cellIndexSchema,
+                  x: coordSchema,
+                  y: coordSchema
+                },
+                required: ["kind", "id"],
+                additionalProperties: false
+              },
+              {
+                type: "object",
+                properties: {
+                  kind: { const: "remove_marker" },
+                  id: markerIdSchema
+                },
+                required: ["kind", "id"],
                 additionalProperties: false
               }
             ]
@@ -321,7 +523,7 @@ async function dispatch(message: unknown) {
     return result(id, {
       protocolVersion: protocol,
       capabilities: { tools: {} },
-      serverInfo: { name: "fmg-map", version: "0.2.0" }
+      serverInfo: { name: "fmg-map", version: "0.3.0" }
     });
   }
   if (method !== "tools/list" && method !== "tools/call") return rpcError(id, -32601, "Method not found");
@@ -338,7 +540,7 @@ async function dispatch(message: unknown) {
       return result(id, await callBroker("context", {}));
     case "map_query": {
       const schema =
-        "{sessionId, scope?, ids?, selectionId?, query?, stateId?, cultureId?, portOnly?, capitalOnly?, freezeSelection?, limit?, offset?}";
+        "{sessionId, scope?, ids?, selectionId?, query?, stateId?, provinceId?, cultureId?, featureType?, markerType?, entityType?, portOnly?, capitalOnly?, landOnly?, freeOfBurg?, riverOnly?, movableOnly?, nearBurgId?, x?, y?, radius?, freezeSelection?, limit?, offset?}";
       if (!isObject(args)) return invalidArgs(schema);
       const { sessionId, ...fields } = args;
       if (typeof sessionId !== "string" || !sessionId || Object.hasOwn(fields, "kind")) return invalidArgs(schema);

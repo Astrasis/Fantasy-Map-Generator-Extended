@@ -4,9 +4,16 @@ import { createRequire } from "node:module";
 import type { MapContextSnapshot, McpPageCommand } from "../src/utils/map-mcp-protocol.ts";
 
 // Avoid Node's typeless-package warning when loading the shared .ts module.
-const { isMapContextSnapshot, isProposalCommand, isProposalResult, isQueryCommand, isQueryResult } = createRequire(
-  import.meta.url
-)("../src/utils/map-mcp-protocol.ts") as typeof import("../src/utils/map-mcp-protocol.ts");
+const {
+  isMapContextSnapshot,
+  isProposalCommand,
+  isProposalResult,
+  isQueryCommand,
+  isQueryResult,
+  proposalRequiresNotes
+} = createRequire(import.meta.url)(
+  "../src/utils/map-mcp-protocol.ts"
+) as typeof import("../src/utils/map-mcp-protocol.ts");
 
 const PREFIX = "/__fmg_mcp/";
 const MAX_BODY_BYTES = 256 * 1024;
@@ -33,6 +40,7 @@ type Client =
       readonly token: string;
       readonly sessionId: string;
       allowProposals: boolean;
+      allowNotes: boolean;
       expiresAt: number;
       pending: Map<string, Pending>;
       poll?: Reply;
@@ -113,8 +121,18 @@ function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
 
 function projectSnapshot(value: unknown): MapContextSnapshot | undefined {
   if (!isMapContextSnapshot(value)) return;
-  const { mapName, seed, busy, viewOnly, counts, activeBurg, selectedBurgs, lexicons } = value;
-  return { mapName, seed, busy, viewOnly, counts, activeBurg, selectedBurgs, lexicons };
+  const { mapName, seed, busy, viewOnly, counts, activeBurg, selectedBurgs, lexicons, mapSize } = value;
+  return {
+    mapName,
+    seed,
+    busy,
+    viewOnly,
+    counts,
+    activeBurg,
+    selectedBurgs,
+    lexicons,
+    ...(mapSize ? { mapSize } : {})
+  };
 }
 
 function waitForResponse(res: ServerResponse, timeout: number, onTimeout: () => void, remove: () => void): Reply {
@@ -173,7 +191,7 @@ export function createBridge(secret: string): (req: IncomingMessage, res: Server
     }
   }
 
-  function pair(code: string, allowProposals: boolean, now: number) {
+  function pair(code: string, allowProposals: boolean, allowNotes: boolean, now: number) {
     if (now >= pairingFailureWindowEnd) pairingFailures = 0;
     if (pairingFailures >= MAX_PAIR_FAILURES) throw new RequestError(429, "PAIRING_RATE_LIMITED");
     for (const [clientId, client] of clients) {
@@ -183,12 +201,13 @@ export function createBridge(secret: string): (req: IncomingMessage, res: Server
         token: randomBytes(32).toString("base64url"),
         sessionId: randomUUID(),
         allowProposals,
+        allowNotes,
         expiresAt: now + SESSION_IDLE_MS,
         pending: new Map()
       };
       clients.set(clientId, session);
       sessions.set(session.token, session);
-      return { token: session.token, sessionId: session.sessionId, allowProposals };
+      return { token: session.token, sessionId: session.sessionId, allowProposals, allowNotes };
     }
     if (pairingFailures === 0) pairingFailureWindowEnd = now + PAIR_CODE_TTL_MS;
     pairingFailures++;
@@ -266,12 +285,16 @@ export function createBridge(secret: string): (req: IncomingMessage, res: Server
           if (Object.hasOwn(args, "kind")) throw new RequestError(400, "INVALID_BODY");
           const command = { ...args, kind: "query" as const };
           if (!isQueryCommand(command)) throw new RequestError(400, "INVALID_BODY");
+          if (command.scope === "notes" && !client.allowNotes) throw new RequestError(403, "FORBIDDEN");
           work = { command };
         } else if (route === "agent/propose" || route === "agent/status") {
           if (route === "agent/propose" && !client.allowProposals) throw new RequestError(403, "FORBIDDEN");
           if (Object.hasOwn(args, "kind")) throw new RequestError(400, "INVALID_BODY");
           const command = { ...args, kind: route === "agent/propose" ? ("propose" as const) : ("status" as const) };
           if (!isProposalCommand(command)) throw new RequestError(400, "INVALID_BODY");
+          if (command.kind === "propose" && proposalRequiresNotes(command) && !client.allowNotes) {
+            throw new RequestError(403, "FORBIDDEN");
+          }
           work = { command };
         } else {
           work = { route };
@@ -301,28 +324,35 @@ export function createBridge(secret: string): (req: IncomingMessage, res: Server
         return;
       }
       case "page/pair": {
-        const { code, allowProposals, ...extra } = body;
+        const { code, allowProposals, allowNotes, ...extra } = body;
         if (
           typeof code !== "string" ||
           Object.keys(extra).length ||
-          (allowProposals !== undefined && typeof allowProposals !== "boolean")
+          (allowProposals !== undefined && typeof allowProposals !== "boolean") ||
+          (allowNotes !== undefined && typeof allowNotes !== "boolean")
         ) {
           throw new RequestError(400, "INVALID_BODY");
         }
-        send(res, 200, pair(code, allowProposals === true, now));
+        send(res, 200, pair(code, allowProposals === true, allowNotes === true, now));
         return;
       }
       case "page/permissions": {
         const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
         const session = sessions.get(token);
         if (!session) throw new RequestError(401, "UNAUTHORIZED");
-        const { allowProposals, ...extra } = body;
-        if (typeof allowProposals !== "boolean" || Object.keys(extra).length) {
+        const { allowProposals, allowNotes, ...extra } = body;
+        if (
+          Object.keys(extra).length ||
+          (allowProposals === undefined && allowNotes === undefined) ||
+          (allowProposals !== undefined && typeof allowProposals !== "boolean") ||
+          (allowNotes !== undefined && typeof allowNotes !== "boolean")
+        ) {
           throw new RequestError(400, "INVALID_BODY");
         }
-        session.allowProposals = allowProposals;
+        if (allowProposals !== undefined) session.allowProposals = allowProposals;
+        if (allowNotes !== undefined) session.allowNotes = allowNotes;
         session.expiresAt = now + SESSION_IDLE_MS;
-        send(res, 200, { allowProposals });
+        send(res, 200, { allowProposals: session.allowProposals, allowNotes: session.allowNotes });
         return;
       }
       case "page/poll":
@@ -370,7 +400,9 @@ export function createBridge(secret: string): (req: IncomingMessage, res: Server
           const snapshot = projectSnapshot(body.snapshot);
           if (Object.keys(body).length !== 2 || !snapshot) throw new RequestError(400, "INVALID_SNAPSHOT");
           session.expiresAt = now + SESSION_IDLE_MS;
-          const capabilities: ("read" | "propose")[] = session.allowProposals ? ["read", "propose"] : ["read"];
+          const capabilities: ("read" | "propose" | "notes")[] = ["read"];
+          if (session.allowProposals) capabilities.push("propose");
+          if (session.allowNotes) capabilities.push("notes");
           pending.reply(200, { sessionId: session.sessionId, ...snapshot, capabilities });
         }
         send(res, 200, {});

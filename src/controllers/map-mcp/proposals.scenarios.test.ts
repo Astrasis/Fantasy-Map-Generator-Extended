@@ -9,6 +9,7 @@ import { MapText } from "@/model/text-resources/resources";
 import { Layers } from "@/renderers/layers";
 import { Load } from "@/services/io/load";
 import { Save } from "@/services/io/save";
+import { isProposalResult, isQueryResult } from "@/utils/map-mcp-protocol";
 import { rn } from "@/utils/number-utils";
 import { McpProposals } from "./proposals";
 import { executeQuery, readWorld } from "./snapshot";
@@ -160,4 +161,145 @@ it("queries real maps, applies/undoes mixed proposals, round-trips .map saves, a
   expect(postLoadDraft.changes).toHaveLength(2);
   expect(postLoadProposals.act(postLoadDraft.proposalId, "apply")).toMatchObject({ status: "applied" });
   expect(pack.burgs[styleA.i].name).toBe(postLoadDraft.changes[0].after);
+}, 40000);
+
+it("runs M3-A multi-entity naming/lore and M3-B port candidate search, move/add burg, and marker placement on a real map", async () => {
+  vi.stubGlobal("CSS", { escape: (id: string) => id });
+  const html = readFileSync("src/index.html", "utf8");
+  document.body.innerHTML = new DOMParser().parseFromString(html, "text/html").body.innerHTML;
+  Layers.init();
+  vi.spyOn(Layers, "draw").mockImplementation(() => {});
+
+  await generateMap({ seed: "mcp-unified-scenario" });
+  registerMap();
+
+  const proposals = new McpProposals();
+  const session = "m3-session";
+  const world = readWorld()!;
+
+  const runQ = (cmd: Parameters<typeof executeQuery>[1], allowNotes = false) =>
+    executeQuery(
+      world,
+      cmd,
+      [],
+      id => proposals.resolveSelection(session, id),
+      ids => proposals.freezeSelection(session, world, ids),
+      allowNotes
+    );
+
+  // 1. Find an unlocked non-capital, non-province-capital inland burg and query nearest movable port candidate cells:
+  const provinceCapitals = new Set(pack.provinces.filter(p => p && !p.removed).map(p => p.burg));
+  const inland = living(pack.burgs).find(
+    burg => !burg.lock && !burg.capital && !burg.port && !provinceCapitals.has(burg.i)
+  );
+  expect(inland).toBeDefined();
+  const portSearch = runQ({
+    kind: "query",
+    scope: "cells",
+    nearBurgId: `burg:${inland!.i}`,
+    portOnly: true,
+    freeOfBurg: true,
+    movableOnly: true,
+    limit: 5
+  });
+  expect(isQueryResult(portSearch)).toBe(true);
+  if ("error" in portSearch || portSearch.scope !== "cells") throw new Error("Expected cells");
+  expect(portSearch.cells.length).toBeGreaterThanOrEqual(2);
+  const [moveTarget, addTarget] = portSearch.cells;
+  expect(moveTarget.portWaterId).toMatch(/^feature:\d+$/);
+  expect(moveTarget.canMoveHere).toBe(true);
+
+  const statesQuery = runQ({ kind: "query", scope: "states", limit: 3 });
+  const riversQuery = runQ({ kind: "query", scope: "rivers", limit: 3 });
+  expect(isQueryResult(statesQuery) && !("error" in statesQuery) && statesQuery.scope === "states").toBe(true);
+  expect(isQueryResult(riversQuery) && !("error" in riversQuery) && riversQuery.scope === "rivers").toBe(true);
+  if ("error" in statesQuery || statesQuery.scope !== "states") throw new Error("Expected states");
+  if ("error" in riversQuery || riversQuery.scope !== "rivers") throw new Error("Expected rivers");
+  const stateId = statesQuery.states[0].id;
+  const riverId = riversQuery.rivers[0].id;
+
+  const beforeMapData = Save.prepareMapData();
+  const beforeCounters = { ...MapText.settings.nameCounters };
+  const initialBurgCount = pack.burgs.length;
+  const initialMarkerCount = pack.markers.length;
+
+  // 2. Propose one atomic M3-A + M3-B batch:
+  const batch = proposals.handle(
+    session,
+    {
+      kind: "propose",
+      requestId: "m3-real-batch",
+      summary: "Relocate inland town to port, found new port, localize state/river, update lore & place marker",
+      operations: [
+        { kind: "move_burg", id: `burg:${inland!.i}`, cell: moveTarget.cell, setPort: true },
+        { kind: "rename_burg", id: `burg:${inland!.i}`, name: "临海新港", allowManual: true },
+        { kind: "update_burg", id: `burg:${inland!.i}`, buildings: { walls: true, temple: true } },
+        { kind: "add_burg", cell: addTarget.cell, name: "望潮镇", people: 6000, port: true },
+        { kind: "rename_entities_by_style", entityType: "state", lexiconId: "zh.classical.state", ids: [stateId] },
+        { kind: "rename_entities_by_style", entityType: "river", lexiconId: "zh.jiangnan.river", ids: [riverId] },
+        {
+          kind: "set_lore",
+          name: "沧海九州图",
+          year: 1488,
+          era: "沧海纪",
+          eraShort: "沧海",
+          description: "海贸兴盛之世"
+        },
+        {
+          kind: "place_marker",
+          cell: addTarget.cell,
+          type: "lighthouse",
+          name: "望潮灯塔",
+          note: "<p>守望航道</p>",
+          icon: "🗼"
+        }
+      ]
+    },
+    []
+  );
+  expect(isProposalResult(batch)).toBe(true);
+  if ("error" in batch) throw new Error(batch.error);
+  expect(batch.status).toBe("pending");
+
+  // Drafting MUST NOT touch live map data or nameCounters!
+  expect(Save.prepareMapData()).toBe(beforeMapData);
+  expect(MapText.settings.nameCounters).toEqual(beforeCounters);
+
+  // 3. Apply -> verify live map mutations:
+  expect(proposals.act(batch.proposalId, "apply")).toMatchObject({ status: "applied" });
+  expect(pack.burgs[inland!.i].cell).toBe(moveTarget.cell);
+  expect(pack.burgs[inland!.i].port).toBeGreaterThan(0);
+  expect(pack.burgs[inland!.i].name).toBe("临海新港");
+  expect(pack.burgs[inland!.i].walls).toBe(1);
+  expect(pack.burgs[inland!.i].temple).toBe(1);
+  expect(pack.burgs).toHaveLength(initialBurgCount + 1);
+  const addedBurg = pack.burgs[initialBurgCount];
+  expect(addedBurg.name).toBe("望潮镇");
+  expect(addedBurg.cell).toBe(addTarget.cell);
+  expect(addedBurg.port).toBeGreaterThan(0);
+  expect(burgNameOrigin(addedBurg)).toBe("manual");
+  expect(pack.markers).toHaveLength(initialMarkerCount + 1);
+  expect(pack.markers.at(-1)?.name).toBe("望潮灯塔");
+  expect(options.map.lore.name).toBe("沧海九州图");
+  expect(options.map.lore.calendar).toEqual({ year: 1488, era: "沧海纪", eraShort: "沧海" });
+
+  // Verify opt-in notes query finds the newly placed marker's note:
+  const notesAfter = runQ({ kind: "query", scope: "notes", query: "守望航道" }, true);
+  expect(isQueryResult(notesAfter)).toBe(true);
+  if ("error" in notesAfter || notesAfter.scope !== "notes") throw new Error("Expected notes");
+  expect(notesAfter.notes.some(n => n.name === "望潮灯塔")).toBe(true);
+
+  // 4. Undo MUST restore the exact byte-for-byte .map serialization!
+  expect(proposals.act(batch.proposalId, "undo")).toMatchObject({ status: "undone" });
+  expect(Save.prepareMapData()).toBe(beforeMapData);
+
+  // 5. Redo -> Save -> Reload .map -> verify persistence!
+  expect(proposals.act(batch.proposalId, "redo")).toMatchObject({ status: "applied" });
+  const savedAfter = Save.prepareMapData();
+  await loadMap(savedAfter);
+  expect(pack.burgs[inland!.i]).toMatchObject({ cell: moveTarget.cell, name: "临海新港" });
+  expect(pack.burgs[inland!.i].port).toBeGreaterThan(0);
+  expect(pack.burgs[initialBurgCount]).toMatchObject({ cell: addTarget.cell, name: "望潮镇" });
+  expect(pack.markers.some(m => m.name === "望潮灯塔" && m.note === "<p>守望航道</p>")).toBe(true);
+  expect(options.map.lore.name).toBe("沧海九州图");
 }, 40000);

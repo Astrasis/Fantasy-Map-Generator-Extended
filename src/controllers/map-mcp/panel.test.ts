@@ -123,3 +123,100 @@ it("renders unified proposals safely, locates burgs on click, and keeps pending 
   expect(card().dataset.status).toBe("undone");
   expect(pack.burgs[1].name).toBe(xssName);
 });
+
+it("previews spatial moves on #debug, dismisses finished cards safely, and renders lore/note changes without XSS", async () => {
+  document.body.innerHTML =
+    '<svg id="map"><g id="viewbox"><g id="debug"></g></g></svg><div id="sticked"></div><div id="dialogs"></div>';
+  const revealSpy = vi.spyOn(revealModule, "reveal").mockReturnValue(true);
+  vi.stubGlobal("pack", {
+    cells: {
+      i: [0, 1, 2],
+      p: [
+        [0, 0],
+        [50, 60],
+        [120, 80]
+      ],
+      h: [10, 30, 30],
+      f: [1, 2, 2],
+      state: [0, 1, 1],
+      province: [0, 0, 0],
+      haven: [0, 0, 0],
+      r: [0, 0, 0],
+      fl: [0, 0, 0],
+      burg: [0, 1, 0]
+    },
+    burgs: [0, { i: 1, name: "Inland", population: 1, removed: false, x: 50, y: 60, cell: 1, state: 1, port: 0 }],
+    states: [{ i: 0 }, { i: 1, name: "Realm", capital: 0 }],
+    provinces: [0],
+    features: [0, { i: 1, type: "ocean" }, { i: 2, type: "island" }],
+    rivers: [],
+    markers: []
+  });
+  options.map.graph.width = 500;
+  options.map.graph.height = 400;
+
+  let poll = pendingResponse();
+  fetchPage
+    .mockResolvedValueOnce(
+      Response.json({ token: "page-token", sessionId: "session-id", allowProposals: true, allowNotes: true })
+    )
+    .mockReturnValueOnce(poll.promise);
+
+  initMapMcp();
+  event("map:generated");
+  get("#mapMcpToggle").click();
+  get<HTMLInputElement>("#mapMcpAllowProposals").click();
+  get<HTMLInputElement>("#mapMcpAllowNotes").click();
+  get<HTMLInputElement>("#mapMcpCode").value = "1234abcd";
+  get<HTMLFormElement>("#mapMcpPanel form").requestSubmit();
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(2));
+  expect(body(0)).toEqual({ code: "1234ABCD", allowProposals: true, allowNotes: true });
+
+  // Submit a move_burg + set_note proposal:
+  const poll2 = pendingResponse();
+  fetchPage.mockResolvedValueOnce(Response.json({})).mockReturnValueOnce(poll2.promise);
+  poll.resolve(
+    Response.json({
+      requestId: "poll-move",
+      command: {
+        kind: "propose",
+        requestId: "req-move",
+        operations: [
+          { kind: "move_burg", id: "burg:1", cell: 2 },
+          { kind: "set_note", id: "burg:1", html: "<p>Moved &amp; safe <b>harbor</b></p>" }
+        ]
+      }
+    })
+  );
+  poll = poll2;
+  await vi.waitFor(() => expect(fetchPage).toHaveBeenCalledTimes(4));
+
+  const card1 = get('[data-proposal-id="proposal-1"]');
+  expect(card1.querySelector("b")).toBeNull();
+  expect(card1.textContent).toContain("<p>Moved");
+
+  // Locating the move row draws #mapMcpSpatialPreview with line + origin + dest in #debug:
+  card1.querySelector<HTMLButtonElement>('[data-change-field="location"] button[data-action="locate"]')!.click();
+  expect(revealSpy).toHaveBeenCalledWith(
+    [
+      [50, 60],
+      [120, 80]
+    ],
+    expect.anything()
+  );
+  expect(document.querySelector("#mapMcpSpatialPreview line")).not.toBeNull();
+  expect(document.querySelectorAll("#mapMcpSpatialPreview circle")).toHaveLength(2);
+
+  // Discard proposal-1, then verify Clear finished button appears and removes it cleanly:
+  card1.querySelector<HTMLButtonElement>('button[data-action="discard"]')!.click();
+  expect(get('[data-proposal-id="proposal-1"]').dataset.status).toBe("discarded");
+  const clearBtn = get<HTMLButtonElement>("#mapMcpClearFinished");
+  expect(clearBtn.hidden).toBe(false);
+  clearBtn.click();
+  expect(document.querySelector('[data-proposal-id="proposal-1"]')).toBeNull();
+  expect(clearBtn.hidden).toBe(true);
+
+  // Closing the panel clears the spatial preview overlay:
+  Dialog.close("mapMcpPanel");
+  expect(document.querySelector("#mapMcpSpatialPreview")).toBeNull();
+});

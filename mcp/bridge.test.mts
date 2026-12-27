@@ -141,14 +141,18 @@ async function fixture(t: TestContext) {
     return body.pairingCode;
   }
 
-  async function pair(clientId = CLIENT_A, allowProposals = false) {
+  async function pair(clientId = CLIENT_A, allowProposals = false, allowNotes = false) {
     const pairingCode = await code(clientId);
-    const response = await page("pair", { code: pairingCode, ...(allowProposals ? { allowProposals } : {}) });
+    const response = await page("pair", {
+      code: pairingCode,
+      ...(allowProposals ? { allowProposals } : {}),
+      ...(allowNotes ? { allowNotes } : {})
+    });
     assert.equal(response.status, 200);
     const { body: paired } = response;
     assert(paired && typeof paired === "object" && "token" in paired && typeof paired.token === "string");
     assert("sessionId" in paired && typeof paired.sessionId === "string");
-    assert.deepEqual(paired, { token: paired.token, sessionId: paired.sessionId, allowProposals });
+    assert.deepEqual(paired, { token: paired.token, sessionId: paired.sessionId, allowProposals, allowNotes });
     return { token: paired.token, sessionId: paired.sessionId, pairingCode };
   }
 
@@ -213,10 +217,33 @@ test("proposal permission can be toggled live on the page without disconnecting"
   const { token, sessionId } = await pair();
 
   expectReply(await agent("propose", { sessionId, ...PROPOSE }), 403, { error: "FORBIDDEN" });
+  expectReply(await agent("query", { sessionId, scope: "notes" }), 403, { error: "FORBIDDEN" });
+  expectReply(await page("permissions", {}, token), 400, { error: "INVALID_BODY" });
   expectReply(await page("permissions", { allowProposals: "yes" as unknown as boolean }, token), 400, {
     error: "INVALID_BODY"
   });
-  expectReply(await page("permissions", { allowProposals: true }, token), 200, { allowProposals: true });
+  expectReply(await page("permissions", { allowProposals: true }, token), 200, {
+    allowProposals: true,
+    allowNotes: false
+  });
+  expectReply(
+    await agent("propose", {
+      sessionId,
+      requestId: "req-note-denied",
+      operations: [{ kind: "set_note", id: "burg:1", html: "<p>Secret</p>" }]
+    }),
+    403,
+    { error: "FORBIDDEN" }
+  );
+  expectReply(
+    await agent("propose", {
+      sessionId,
+      requestId: "req-marker-note-denied",
+      operations: [{ kind: "place_marker", cell: 3, type: "lighthouse", note: "<p>Hidden HTML</p>" }]
+    }),
+    403,
+    { error: "FORBIDDEN" }
+  );
 
   const context = agent("context");
   const contextId = await poll(token);
@@ -232,8 +259,56 @@ test("proposal permission can be toggled live on the page without disconnecting"
   expectReply(await page("reply", { requestId: proposeId, result: PROPOSAL }, token), 200, {});
   expectReply(await propose, 200, PROPOSAL);
 
+  // Enabling allowNotes unlocks notes queries and set_note proposals and reports "notes" capability.
+  expectReply(await page("permissions", { allowNotes: true }, token), 200, {
+    allowProposals: true,
+    allowNotes: true
+  });
+  const noteContext = agent("context");
+  const noteContextId = await poll(token);
+  expectReply(await page("reply", { requestId: noteContextId, snapshot: snapshot(BURG_A) }, token), 200, {});
+  expectReply(await noteContext, 200, {
+    sessionId,
+    ...snapshot(BURG_A),
+    capabilities: ["read", "propose", "notes"]
+  });
+  const notesQuery = agent("query", { sessionId, scope: "notes", entityType: "burg" });
+  const notesQueryId = await poll(token, { kind: "query", scope: "notes", entityType: "burg" });
+  const notesResult = {
+    scope: "notes",
+    total: 1,
+    offset: 0,
+    limit: 10,
+    notes: [{ id: "burg:1", entityType: "burg", name: "Alder", html: "<p>Harbor log</p>" }]
+  };
+  expectReply(await page("reply", { requestId: notesQueryId, result: notesResult }, token), 200, {});
+  expectReply(await notesQuery, 200, notesResult);
+
+  const notePropose = agent("propose", {
+    sessionId,
+    requestId: "req-note-ok",
+    operations: [{ kind: "set_note", id: "burg:1", html: "<p>Updated</p>" }]
+  });
+  const noteProposeId = await poll(token, {
+    kind: "propose",
+    requestId: "req-note-ok",
+    operations: [{ kind: "set_note", id: "burg:1", html: "<p>Updated</p>" }]
+  });
+  const noteProposal = {
+    proposalId: "proposal-2",
+    summary: "Update entity notes",
+    status: "pending",
+    changes: [{ id: "burg:1", name: "Alder", field: "note", before: "<p>Harbor log</p>", after: "<p>Updated</p>" }],
+    skipped: []
+  };
+  expectReply(await page("reply", { requestId: noteProposeId, result: noteProposal }, token), 200, {});
+  expectReply(await notePropose, 200, noteProposal);
+
   // Toggling proposals back off blocks new proposals while still allowing status checks on existing ones.
-  expectReply(await page("permissions", { allowProposals: false }, token), 200, { allowProposals: false });
+  expectReply(await page("permissions", { allowProposals: false }, token), 200, {
+    allowProposals: false,
+    allowNotes: true
+  });
   expectReply(await agent("propose", { sessionId, ...PROPOSE, requestId: "req-2" }), 403, { error: "FORBIDDEN" });
 
   const status = agent("status", { sessionId, proposalId: PROPOSAL.proposalId });

@@ -324,7 +324,15 @@ test("validates structured query and batch proposal tools, reloads credentials, 
       "map_propose",
       { sessionId: "map-a", requestId: "req-1", operations: [{ kind: "set_burg_population", id: "burg:0", people: 1 }] }
     ],
+    [
+      "map_propose",
+      { sessionId: "map-a", requestId: "req-1", operations: [{ kind: "move_burg", id: "burg:7", cell: 3, x: 1, y: 2 }] }
+    ],
+    ["map_propose", { sessionId: "map-a", requestId: "req-1", operations: [{ kind: "set_lore", eraShort: "WE" }] }],
+    ["map_propose", { sessionId: "map-a", requestId: "req-1", operations: [{ kind: "update_burg", id: "burg:7" }] }],
     ["map_query", { sessionId: "map-a", scope: "unknown" }],
+    ["map_query", { sessionId: "map-a", scope: "cells", x: 10 }],
+    ["map_query", { sessionId: "map-a", scope: "states", ids: ["burg:1"] }],
     ["map_proposal_status", { sessionId: "map-a", proposalId: "bad id" }]
   ] as const;
   await mcp.send(...invalid.map(([name, args], i) => tool(10 + i, name, args)));
