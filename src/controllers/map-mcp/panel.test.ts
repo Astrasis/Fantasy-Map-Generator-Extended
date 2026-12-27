@@ -220,3 +220,21 @@ it("previews spatial moves on #debug, dismisses finished cards safely, and rende
   Dialog.close("mapMcpPanel");
   expect(document.querySelector("#mapMcpSpatialPreview")).toBeNull();
 });
+
+it("adopts an already-loaded map on late enable (Electron menu toggle), stays idempotent, and hides cleanly when disabled", () => {
+  const handle = initMapMcp({ adoptCurrentMap: true, open: true });
+  expect(Dialog.isOpen("mapMcpPanel")).toBe(true);
+  expect(get<HTMLInputElement>("#mapMcpCode").form?.hidden).toBe(false);
+  expect(get("#mapMcpToggle").hidden).toBe(false);
+
+  // Calling initMapMcp again reuses the existing panel without duplicating controls:
+  const second = initMapMcp({ adoptCurrentMap: true });
+  expect(second).toBe(handle);
+  expect(document.querySelectorAll("#mapMcpPanel")).toHaveLength(1);
+  expect(document.querySelectorAll("#mapMcpToggle")).toHaveLength(1);
+
+  handle.setEnabled(false);
+  expect(Dialog.isOpen("mapMcpPanel")).toBe(false);
+  expect(get("#mapMcpToggle").hidden).toBe(true);
+  expect(get("#mapMcpBadge").hidden).toBe(true);
+});

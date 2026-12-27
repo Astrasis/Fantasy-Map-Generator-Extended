@@ -15,11 +15,25 @@ async function start(): Promise<void> {
   const { boot } = await import("./app");
   const { protocol, hostname, search } = window.location;
   const mcpFlags = new URLSearchParams(search).getAll("mcp");
-  const initMapMcp =
+  const desktopMcp =
+    protocol === "app:" && hostname === "fmg" && window.electron?.onMcpStateChange ? window.electron : undefined;
+  const webMcpEnabled =
     protocol === "http:" &&
     (hostname === "127.0.0.1" || hostname === "localhost") &&
     mcpFlags.length === 1 &&
-    mcpFlags[0] === "1"
+    mcpFlags[0] === "1";
+  const desktopMcpAtBoot = desktopMcp ? await desktopMcp.getMcpEnabled?.().catch(() => false) : false;
+
+  let mcpHandle: { open: () => void; setEnabled: (enabled: boolean) => void } | undefined;
+  const loadMapMcp = (initOptions?: { adoptCurrentMap?: boolean; open?: boolean }) =>
+    import("./controllers/map-mcp/panel")
+      .then(module => {
+        mcpHandle = module.initMapMcp(initOptions);
+      })
+      .catch(error => log.error("Map MCP controls failed to load", error));
+
+  const initMapMcp =
+    webMcpEnabled || desktopMcpAtBoot
       ? await import("./controllers/map-mcp/panel")
           .then(module => module.initMapMcp)
           .catch(error => log.error("Map MCP controls failed to load", error))
@@ -27,10 +41,14 @@ async function start(): Promise<void> {
 
   function startApp(): void {
     try {
-      initMapMcp?.();
+      if (initMapMcp) mcpHandle = initMapMcp();
     } catch (error) {
       log.error("Map MCP controls failed to start", error);
     }
+    desktopMcp?.onMcpStateChange?.(enabled => {
+      if (enabled) void loadMapMcp({ adoptCurrentMap: true, open: true });
+      else mcpHandle?.setEnabled(false);
+    });
     void boot();
   }
 

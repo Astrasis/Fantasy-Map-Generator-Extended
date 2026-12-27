@@ -26,10 +26,11 @@ function run(script, args, env) {
   });
 }
 
-/** Main process and preload: typechecked by tsc, bundled to CommonJS by Vite */
+/** Main process, preload, and standalone MCP stdio bridge: typechecked by tsc, bundled to CommonJS by Vite */
 async function buildMain() {
   await run(TSC, ["-p", "electron"]);
   await viteBuild({ configFile: "electron/vite.config.ts" });
+  await viteBuild({ configFile: "electron/vite.config.ts", mode: "mcp-stdio" });
 }
 
 /** The renderer is the same code the web build ships, and `vite build` alone would not typecheck it */

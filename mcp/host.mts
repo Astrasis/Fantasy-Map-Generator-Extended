@@ -1,166 +1,234 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { access, mkdir, open, readFile, realpath, stat } from "node:fs/promises";
-import { createConnection } from "node:net";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { createReadStream } from "node:fs";
+import { access, realpath, stat } from "node:fs/promises";
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
-import { createServer, type Plugin, preview } from "vite";
 import { createBridge, isLoopbackHost } from "./bridge.mts";
+import { defaultDescriptorPath, preparePrivateDescriptor, writePrivateDescriptor } from "./descriptor.mts";
 
-async function protectWindowsFile(path: string) {
-  const system32 = join(process.env.SystemRoot ?? "C:/Windows", "System32");
-  const run = promisify(execFile);
-  const { stdout } = await run(join(system32, "whoami.exe"), ["/user", "/fo", "csv", "/nh"], { windowsHide: true });
-  const sid = stdout.match(/,"(S-\d+(?:-\d+)+)"\s*$/i)?.[1];
-  if (!sid) throw new Error("Cannot determine the current Windows user SID");
-  await run(join(system32, "icacls.exe"), [path, "/inheritance:r", "/grant:r", `*${sid}:(F)`], { windowsHide: true });
+const BASE_PATH = "/Fantasy-Map-Generator/";
+const PROD_CSP = "frame-ancestors 'none'; script-src 'self' 'unsafe-eval'; script-src-attr 'unsafe-inline'";
+
+const MIME_TYPES: Record<string, string> = {
+  ".avif": "image/avif",
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".otf": "font/otf",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ttf": "font/ttf",
+  ".txt": "text/plain; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".webp": "image/webp",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2"
+};
+
+function applySecurityHeaders(res: ServerResponse, csp: boolean): void {
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (csp) res.setHeader("Content-Security-Policy", PROD_CSP);
 }
 
-function isPortListening(port: number): Promise<boolean> {
-  return new Promise(done => {
-    const socket = createConnection({ host: "127.0.0.1", port });
-    const settle = (alive: boolean) => {
-      socket.removeAllListeners();
-      socket.destroy();
-      done(alive);
-    };
-    socket.setTimeout(400);
-    socket.once("connect", () => settle(true));
-    socket.once("timeout", () => settle(false));
-    socket.once("error", () => settle(false));
-  });
-}
-
-async function clearStaleDescriptor(descriptor: string): Promise<void> {
-  if (!existsSync(descriptor)) return;
-  try {
-    const parsed = JSON.parse(await readFile(descriptor, "utf8")) as { origin?: unknown };
-    const match = typeof parsed?.origin === "string" ? /^http:\/\/127\.0\.0\.1:(\d+)$/.exec(parsed.origin) : null;
-    const port = match ? Number(match[1]) : 0;
-    if (port > 0 && port <= 65535 && (await isPortListening(port))) {
-      throw new Error(`Connection file is already in use by a running host (${parsed.origin}): ${descriptor}.`);
-    }
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Connection file is already in use")) throw error;
+async function serveStatic(root: string, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const method = req.method ?? "GET";
+  if (method !== "GET" && method !== "HEAD") {
+    res.writeHead(405, { Allow: "GET, HEAD" }).end();
+    return;
   }
-  rmSync(descriptor, { force: true });
+
+  let parsed: URL;
+  try {
+    parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+
+  if (parsed.pathname === "/") {
+    res.writeHead(302, { Location: `${BASE_PATH}${parsed.search || "?mcp=1"}` }).end();
+    return;
+  }
+  if (parsed.pathname === "/Fantasy-Map-Generator") {
+    res.writeHead(302, { Location: `${BASE_PATH}${parsed.search}` }).end();
+    return;
+  }
+  if (!parsed.pathname.startsWith(BASE_PATH)) {
+    res.writeHead(404).end();
+    return;
+  }
+
+  let relPath: string;
+  try {
+    relPath = decodeURIComponent(parsed.pathname.slice(BASE_PATH.length));
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  if (relPath.includes("\0")) {
+    res.writeHead(400).end();
+    return;
+  }
+  if (!relPath || relPath.endsWith("/")) relPath += "index.html";
+
+  const candidate = resolve(root, relPath);
+  if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) {
+    res.writeHead(403).end();
+    return;
+  }
+
+  let filePath: string;
+  let info: Awaited<ReturnType<typeof stat>>;
+  try {
+    filePath = await realpath(candidate);
+    if (filePath !== root && !filePath.startsWith(`${root}${sep}`)) {
+      res.writeHead(403).end();
+      return;
+    }
+    info = await stat(filePath);
+    if (info.isDirectory()) {
+      filePath = join(filePath, "index.html");
+      info = await stat(filePath);
+    }
+    if (!info.isFile()) {
+      res.writeHead(404).end();
+      return;
+    }
+  } catch {
+    res.writeHead(404).end();
+    return;
+  }
+
+  const ext = extname(filePath).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
+  const cacheControl = ext === ".html" || filePath.endsWith(`${sep}sw.js`) ? "no-cache" : "public, max-age=3600";
+  res.writeHead(200, {
+    "Content-Type": contentType,
+    "Content-Length": String(info.size),
+    "Cache-Control": cacheControl
+  });
+  if (method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(filePath);
+  stream.on("error", () => {
+    if (!res.headersSent) res.writeHead(500).end();
+    else res.destroy();
+  });
+  stream.pipe(res);
 }
 
-function createHostPlugin(bridge: ReturnType<typeof createBridge>, csp: boolean): Plugin {
-  const install = (middlewares: {
-    use: (
-      fn: (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse, next: () => void) => void
-    ) => void;
-  }) => {
-    middlewares.use((req, res, next) => {
+function startStaticServer(root: string, port: number, bridge: ReturnType<typeof createBridge>) {
+  return new Promise<{ port: number; close: () => Promise<void> }>((resolveServer, rejectServer) => {
+    const server = createHttpServer((req, res) => {
       if (!isLoopbackHost(req)) {
         res.writeHead(403).end();
         return;
       }
-      res.setHeader("Referrer-Policy", "same-origin");
-      res.setHeader("X-Frame-Options", "DENY");
-      if (csp) {
-        res.setHeader(
-          "Content-Security-Policy",
-          "frame-ancestors 'none'; script-src 'self' 'unsafe-eval'; script-src-attr 'unsafe-inline'"
-        );
-      }
-      bridge(req, res, next);
+      applySecurityHeaders(res, true);
+      bridge(req, res, () => {
+        void serveStatic(root, req, res);
+      });
     });
-  };
-  return {
-    name: "map-mcp-host",
-    configureServer(server) {
-      install(server.middlewares);
-    },
-    configurePreviewServer(server) {
-      install(server.middlewares);
-    }
-  };
+    server.once("error", rejectServer);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", rejectServer);
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close(() => rejectServer(new Error("Map host is not listening")));
+        return;
+      }
+      resolveServer({
+        port: address.port,
+        close: () =>
+          new Promise<void>((done, fail) => {
+            server.closeAllConnections?.();
+            server.close(error => (error ? fail(error) : done()));
+          })
+      });
+    });
+  });
+}
+
+async function startViteDevServer(repoRoot: string, port: number, bridge: ReturnType<typeof createBridge>) {
+  const { createServer } = await import("vite");
+  const server = await createServer({
+    configFile: resolve(repoRoot, "vite.config.ts"),
+    server: { host: "127.0.0.1", port, strictPort: true, cors: false, open: false },
+    plugins: [
+      {
+        name: "map-mcp-host",
+        configureServer(viteServer) {
+          viteServer.middlewares.use((req, res, next) => {
+            if (!isLoopbackHost(req)) {
+              res.writeHead(403).end();
+              return;
+            }
+            applySecurityHeaders(res, false);
+            bridge(req, res, next);
+          });
+        }
+      }
+    ]
+  });
+  await server.listen();
+  const address = server.httpServer?.address();
+  if (!address || typeof address === "string") {
+    await server.close();
+    throw new Error("Map host is not listening");
+  }
+  return { port: address.port, close: () => server.close() };
+}
+
+function openBrowser(url: string): void {
+  const [command, args] =
+    process.platform === "win32"
+      ? ["cmd.exe", ["/c", "start", "", url]]
+      : process.platform === "darwin"
+        ? ["open", [url]]
+        : ["xdg-open", [url]];
+  const child = spawn(command, args, { detached: true, stdio: "ignore", windowsHide: true });
+  child.on("error", () => undefined);
+  child.unref();
 }
 
 export async function startMapHost({
   port = Number(process.env.FMG_PORT ?? (process.argv.includes("--dev") ? 5173 : 18080)),
-  descriptor = process.env.FMG_MCP_DESCRIPTOR ?? join(homedir(), ".fmg-mcp", "connection.json"),
+  descriptor = defaultDescriptorPath(),
   dist = resolve(import.meta.dirname, "../dist"),
   dev = process.argv.includes("--dev")
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid FMG_PORT");
-  if (!isAbsolute(descriptor)) throw new Error("FMG_MCP_DESCRIPTOR must be an absolute path in a private directory");
   const repoRoot = resolve(import.meta.dirname, "..");
   const root = dev ? resolve(repoRoot, "src") : await realpath(dist);
   await access(join(root, "index.html"));
-  await mkdir(dirname(descriptor), { recursive: true, mode: 0o700 });
-  const privateDir = await realpath(dirname(descriptor));
-  for (const publicRoot of [root, resolve(repoRoot, "public")]) {
-    const rel = relative(publicRoot, privateDir);
-    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) {
-      throw new Error("The connection descriptor cannot be in the published map directory");
-    }
-  }
-  const parent = await stat(privateDir);
-  if (process.platform !== "win32" && ((parent.mode & 0o077) !== 0 || parent.uid !== process.getuid?.())) {
-    throw new Error("The connection descriptor needs a directory private to this user (0700)");
-  }
-  await clearStaleDescriptor(descriptor);
+  await preparePrivateDescriptor(descriptor, [root, resolve(repoRoot, "public")]);
 
   const secret = randomBytes(32).toString("hex");
   const bridge = createBridge(secret);
-  const host = dev
-    ? await (async () => {
-        const server = await createServer({
-          configFile: resolve(repoRoot, "vite.config.ts"),
-          server: { host: "127.0.0.1", port, strictPort: true, cors: false, open: false },
-          plugins: [createHostPlugin(bridge, false)]
-        });
-        await server.listen();
-        return server;
-      })()
-    : await preview({
-        root,
-        configFile: false,
-        envFile: false,
-        publicDir: false,
-        base: "/Fantasy-Map-Generator/",
-        appType: "mpa",
-        build: { outDir: root },
-        logLevel: "error",
-        preview: { host: "127.0.0.1", port, strictPort: true, cors: false, open: false },
-        plugins: [createHostPlugin(bridge, true)]
-      });
-  const address = host.httpServer?.address();
-  if (!address || typeof address === "string") {
-    await host.close();
-    throw new Error("Map host is not listening");
-  }
-  const origin = `http://127.0.0.1:${address.port}`;
+  const host = dev ? await startViteDevServer(repoRoot, port, bridge) : await startStaticServer(root, port, bridge);
+  const origin = `http://127.0.0.1:${host.port}`;
   const contents = JSON.stringify({ origin, secret });
+
+  let cleanup: () => void;
   try {
-    const file = await open(descriptor, "wx", 0o600);
-    try {
-      if (process.platform === "win32") await protectWindowsFile(descriptor);
-      await file.writeFile(contents);
-    } catch (error) {
-      await file.close();
-      rmSync(descriptor, { force: true });
-      throw error;
-    }
-    await file.close();
+    cleanup = await writePrivateDescriptor(descriptor, contents);
   } catch (error) {
     await host.close();
     throw error;
   }
 
-  const cleanup = () => {
-    try {
-      if (readFileSync(descriptor, "utf8") === contents) rmSync(descriptor);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("Cannot remove connection file");
-    }
-  };
   process.once("exit", cleanup);
   return {
     origin,
@@ -175,7 +243,9 @@ export async function startMapHost({
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const { origin, close } = await startMapHost();
-    console.log(`Map (MCP pairing required, read-only by default): ${origin}/Fantasy-Map-Generator/?mcp=1`);
+    const mapUrl = `${origin}${BASE_PATH}?mcp=1`;
+    console.log(`Map (MCP pairing required, read-only by default): ${mapUrl}`);
+    if (process.argv.includes("--open")) openBrowser(mapUrl);
     for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void close());
   } catch (error) {
     console.error("MCP map host:", error instanceof Error ? error.message : "startup failed");

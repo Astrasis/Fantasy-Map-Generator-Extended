@@ -53,8 +53,10 @@ export class MapMcpConnection {
 
   constructor(
     events: EventTarget,
-    private readonly onChange: () => void
+    private readonly onChange: () => void,
+    adoptCurrentMap = false
   ) {
+    if (adoptCurrentMap && !globalThis.options?.app?.mode) this.#world = readWorld();
     events.addEventListener("map:changing", () => {
       this.#ambiguousChange = this.#mapChanges > 0;
       this.#mapChanges++;

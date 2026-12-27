@@ -3,8 +3,8 @@ import { open } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { stdin, stdout } from "node:process";
+import { join, resolve } from "node:path";
+import { argv, stdin, stdout } from "node:process";
 
 // Avoid Node's typeless-package warning when loading the shared .ts module.
 const {
@@ -612,6 +612,23 @@ async function serve() {
 stdout.on("error", () => {
   process.exitCode = 1;
 });
-await serve().catch(() => {
-  process.exitCode = 1;
-});
+
+if (argv.includes("--print-config")) {
+  const scriptPath = argv[1] ? resolve(argv[1]) : resolve("mcp", "stdio.mts");
+  const env: Record<string, string> = {};
+  if (process.env.FMG_MCP_DESCRIPTOR) env.FMG_MCP_DESCRIPTOR = process.env.FMG_MCP_DESCRIPTOR;
+  const config = {
+    mcpServers: {
+      "fmg-map": {
+        command: "node",
+        args: [scriptPath],
+        ...(Object.keys(env).length ? { env } : {})
+      }
+    }
+  };
+  stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+} else {
+  void serve().catch(() => {
+    process.exitCode = 1;
+  });
+}

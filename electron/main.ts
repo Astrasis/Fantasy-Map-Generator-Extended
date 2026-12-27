@@ -4,7 +4,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MenuItemConstructorOptions } from "electron";
-import { app, BrowserWindow, dialog, Menu, nativeImage, net, protocol, screen, shell } from "electron";
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  screen,
+  shell
+} from "electron";
+import { DesktopMcpBridge } from "./mcp";
 import { initUpdater } from "./updater";
 
 const SCHEME = "app";
@@ -15,6 +28,7 @@ const ICON_PATH = path.join(__dirname, "icon.png");
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL;
 const WIKI_URL = "https://github.com/Azgaar/Fantasy-Map-Generator/wiki";
 const DISCORD_URL = "https://discord.gg/X7E84HU";
+const desktopMcp = new DesktopMcpBridge();
 
 /**
  * The app is named after `productName`, but its data stays in the folder the name would have
@@ -104,6 +118,7 @@ function serveRenderer(): void {
   protocol.handle(SCHEME, async request => {
     const { host, pathname } = new URL(request.url);
     if (host !== HOST) return new Response("Not found", { status: 404 });
+    if (pathname.startsWith("/__fmg_mcp/page/")) return desktopMcp.forwardPageRequest(pathname, request);
 
     let filePath: string;
     try {
@@ -170,6 +185,58 @@ function enableDevTools(window: BrowserWindow): void {
   });
 }
 
+function notifyMcpState(): void {
+  const enabled = desktopMcp.isRunning;
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send("fmg:mcp-state", enabled);
+  buildMenu();
+}
+
+let togglingMcp = false;
+
+async function toggleMcpBridge(): Promise<void> {
+  if (togglingMcp) return;
+  togglingMcp = true;
+  try {
+    if (desktopMcp.isRunning) await desktopMcp.stop();
+    else await desktopMcp.start();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    dialog.showErrorBox("External Client (MCP)", `Could not toggle local MCP bridge:\n${message}`);
+  } finally {
+    togglingMcp = false;
+    notifyMcpState();
+  }
+}
+
+function copyMcpConfig(): void {
+  const configText = JSON.stringify(desktopMcp.clientConfig(app.isPackaged), null, 2);
+  clipboard.writeText(configText);
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const options = {
+    type: "info" as const,
+    title: "External Client (MCP)",
+    message: "MCP client configuration copied to clipboard.",
+    detail: `Paste into your MCP client config (e.g. Claude Desktop, Cursor, Pi).\n\nBridge status: ${
+      desktopMcp.isRunning ? "Running (127.0.0.1)" : "Stopped (enable via MCP menu first)"
+    }\nConnection file: ${desktopMcp.descriptorPath}\n\n${configText}`
+  };
+  void (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+}
+
+function showMcpInfo(): void {
+  const configText = JSON.stringify(desktopMcp.clientConfig(app.isPackaged), null, 2);
+  const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+  const options = {
+    type: "info" as const,
+    title: "External Client (MCP)",
+    message: desktopMcp.isRunning
+      ? `Local MCP bridge is running (${desktopMcp.origin}).`
+      : "Local MCP bridge is stopped.",
+    detail: `Connection file: ${desktopMcp.descriptorPath}\n\nClient config (JSON):\n${configText}`
+  };
+  void (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options));
+}
+
 /**
  * The default menu offers Reload, which throws the map away without the browser's "leave site?" prompt.
  * This one drops it and keeps what the app needs: the Edit roles carry the clipboard shortcuts on macOS
@@ -195,6 +262,20 @@ function buildMenu(): void {
         { role: "toggleDevTools" }
       ]
     },
+    {
+      label: "MCP",
+      submenu: [
+        {
+          label: "Enable Local MCP Bridge",
+          type: "checkbox",
+          checked: desktopMcp.isRunning,
+          click: () => void toggleMcpBridge()
+        },
+        { type: "separator" },
+        { label: "Copy MCP Client Config (JSON)", click: copyMcpConfig },
+        { label: "Show MCP Connection Info", click: showMcpInfo }
+      ]
+    },
     { role: "windowMenu" },
     {
       role: "help",
@@ -214,6 +295,10 @@ let skipConfirmation = false; // set once the user has confirmed, and by the upd
 
 app.on("before-quit", () => {
   quitting = true;
+});
+
+app.on("will-quit", () => {
+  void desktopMcp.stop();
 });
 
 /** Closes the window without the quit confirmation, so the installer can restart the app */
@@ -305,9 +390,13 @@ if (!app.requestSingleInstanceLock()) {
     window.focus();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // a dev run borrows the Electron bundle, so its dock icon has to be replaced by hand
     if (!app.isPackaged) app.dock?.setIcon(nativeImage.createFromPath(ICON_PATH));
+    ipcMain.handle("fmg:mcp-status", () => desktopMcp.isRunning);
+    if (process.argv.includes("--mcp")) {
+      await desktopMcp.start().catch(error => console.error("Failed to start local MCP bridge:", error));
+    }
     serveRenderer();
     buildMenu();
     createWindow();

@@ -2,8 +2,9 @@
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],
-    "module": "CommonJS",
-    "moduleResolution": "Node",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
     "types": ["node"],
     "strict": true,
     "noUnusedLocals": true,
@@ -12,5 +13,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["main.ts", "preload.ts", "updater.ts"]
+  "include": ["main.ts", "mcp.ts", "preload.ts", "updater.ts"]
 }

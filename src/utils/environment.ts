@@ -3,6 +3,8 @@ export type ElectronBridge = {
   isElectron: true;
   platform: string;
   versions: { electron: string; chrome: string; node: string };
+  getMcpEnabled?: () => Promise<boolean>;
+  onMcpStateChange?: (listener: (enabled: boolean) => void) => () => void;
 };
 
 export const isElectron = (): boolean => Boolean(window.electron?.isElectron);

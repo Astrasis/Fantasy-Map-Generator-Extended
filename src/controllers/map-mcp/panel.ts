@@ -13,7 +13,23 @@ const PANEL = "mapMcpPanel";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const PREVIEW_ID = "mapMcpSpatialPreview";
 
-export function initMapMcp(): void {
+export interface MapMcpHandle {
+  open: () => void;
+  setEnabled: (enabled: boolean) => void;
+}
+
+const handles = new WeakMap<HTMLElement, MapMcpHandle>();
+
+export function initMapMcp(initOptions?: { adoptCurrentMap?: boolean; open?: boolean }): MapMcpHandle {
+  const existingPanel = findEl(PANEL);
+  const existingHandle = existingPanel && handles.get(existingPanel);
+  if (existingHandle) {
+    existingHandle.setEnabled(true);
+    if (initOptions?.open) existingHandle.open();
+    return existingHandle;
+  }
+
+  let enabled = true;
   const title = t("External client (MCP)");
   const toggle = document.createElement("button");
   toggle.id = "mapMcpToggle";
@@ -105,7 +121,7 @@ export function initMapMcp(): void {
     failed: t("External client connection failed. Check the pairing code or restart the local bridge.")
   };
   const proposalConnection = t("External client can submit change proposals for your review.");
-  const connection = new MapMcpConnection(window, render);
+  const connection = new MapMcpConnection(window, render, initOptions?.adoptCurrentMap === true);
 
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   function clearSpatialPreview(): void {
@@ -285,7 +301,8 @@ export function initMapMcp(): void {
     disconnect.textContent = state === "pairing" ? t("Cancel") : t("Disconnect");
 
     const count = list.filter(proposal => proposal.status === "pending").length;
-    badge.hidden = state !== "paired" && !list.length && !connection.selectedBurgs.length;
+    toggle.hidden = !enabled;
+    badge.hidden = !enabled || (state !== "paired" && !list.length && !connection.selectedBurgs.length);
     badge.textContent = count ? `MCP (${count})` : "MCP";
     const badgeLabel = count ? t("Pending proposals: {{count}}", { count }) : title;
     badge.dataset.tip = badgeLabel;
@@ -295,6 +312,24 @@ export function initMapMcp(): void {
     selectionPanel.render();
     proposalsPanel.render(list);
   }
+
+  const handle: MapMcpHandle = {
+    open: openPanel,
+    setEnabled(next: boolean) {
+      enabled = next;
+      if (!enabled) {
+        allowProposals.checked = false;
+        allowNotes.checked = false;
+        connection.disconnect();
+        clearSpatialPreview();
+        if (Dialog.isOpen(PANEL)) Dialog.close(PANEL);
+      }
+      render();
+    }
+  };
+  handles.set(panel, handle);
+  if (initOptions?.open) openPanel();
+  return handle;
 }
 
 function keepTabInDialog(event: KeyboardEvent): void {
